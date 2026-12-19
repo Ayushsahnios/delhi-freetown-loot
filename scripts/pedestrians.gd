@@ -22,6 +22,10 @@ extends Node
 ## pushing a produce-stacked thela cart, a khaki chowkidar with his
 ## lathi, a ragpicker under a jute sack.
 
+## Combat hookup (issue #393): every knockdown batch announces itself —
+## the shove-dare objective counts these.
+signal knocked(count: int)
+
 const Chars := preload("res://scripts/characters.gd")
 const ShadowBlob := preload("res://scripts/shadowblob.gd")
 const Streetfolk := preload("res://scripts/streetfolk.gd")
@@ -632,6 +636,8 @@ func knockdown_at(pos: Vector3, radius := GUN_KNOCK_RADIUS) -> int:
 		v.rejoin = 0.0
 		_animate(v)
 		n += 1
+	if n > 0:
+		knocked.emit(n)
 	return n
 
 func bat_shove(origin: Vector3) -> void:
