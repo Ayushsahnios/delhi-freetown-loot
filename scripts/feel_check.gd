@@ -52,6 +52,13 @@ func _ready() -> void:
 		return
 	player.bat_swung.connect(func() -> void: _swing_frames = _now())
 	player.landed_hard.connect(func(v: float) -> void: _hard_land = v)
+	# Runway (issue #387): the default spawn sits a block-edge from a
+	# facade — the walk leg used to run the player into a wall and
+	# measure "steady 0.00 m/s". Park mid-road on the mall stretch with
+	# 280 m of clear lane ahead so every leg measures the controller,
+	# not the scenery.
+	player.global_position = Vector3(6.0, 1.0, 30.0)
+	player.velocity = Vector3.ZERO
 	await _leg_walk()
 	await _leg_stop()
 	await _leg_sprint()
@@ -86,7 +93,7 @@ func _leg_walk() -> void:
 		steady = _speed()
 	var t95 := 0.0
 	Input.action_release("move_forward")
-	_step(30)
+	await _step(30)
 	Input.action_press("move_forward")
 	var start := _now()
 	for i in 180:
@@ -95,7 +102,7 @@ func _leg_walk() -> void:
 			t95 = float(_now() - start) / 60.0
 			break
 	Input.action_release("move_forward")
-	_step(30)
+	await _step(30)
 	report.append("WALK t95=%.3fs steady=%.2fm/s" % [t95, steady])
 	if t95 > T95_WALK_MAX:
 		_fail("walk accel too mushy: t95 %.3fs > %.2fs" % [t95, T95_WALK_MAX])
@@ -103,7 +110,7 @@ func _leg_walk() -> void:
 
 func _leg_stop() -> void:
 	Input.action_press("move_forward")
-	_step(120)
+	await _step(120)
 	var steady := _speed()
 	Input.action_release("move_forward")
 	var start := _now()
@@ -128,7 +135,7 @@ func _leg_sprint() -> void:
 	var t95 := 0.0
 	Input.action_release("move_forward")
 	Input.action_release("run")
-	_step(60)
+	await _step(60)
 	Input.action_press("move_forward")
 	Input.action_press("run")
 	var start := _now()
@@ -139,7 +146,7 @@ func _leg_sprint() -> void:
 			break
 	Input.action_release("move_forward")
 	Input.action_release("run")
-	_step(30)
+	await _step(30)
 	report.append("SPRINT t95=%.3fs steady=%.2fm/s" % [t95, steady])
 	if t95 > T95_SPRINT_MAX:
 		_fail("sprint accel too slow: %.3fs > %.2fs" % [t95, T95_SPRINT_MAX])
@@ -148,7 +155,7 @@ func _leg_sprint() -> void:
 func _leg_turn() -> void:
 	Input.action_press("move_forward")
 	Input.action_press("run")
-	_step(90)
+	await _step(90)
 	Input.action_release("move_forward")
 	Input.action_press("move_right")
 	var target := atan2(-1.0, 0.0) ## heading for +x input
@@ -164,7 +171,7 @@ func _leg_turn() -> void:
 			break
 	Input.action_release("move_right")
 	Input.action_release("run")
-	_step(30)
+	await _step(30)
 	if settled:
 		report.append("TURN90 t=%.3fs" % t)
 		if t > T_TURN_MAX:
@@ -181,7 +188,7 @@ func _leg_jump() -> void:
 		return
 	var y0 := player.global_position.y
 	Input.action_press("move_forward")
-	_step(30)
+	await _step(30)
 	Input.action_press("jump")
 	var pressed_at := _now()
 	Input.action_release("jump")
@@ -211,7 +218,7 @@ func _leg_impact() -> void:
 		await get_tree().physics_frame
 		if _hard_land > 0.0:
 			break
-	_step(30)
+	await _step(30)
 	report.append("IMPACT landed_hard=%.1fm/s" % _hard_land)
 	if _hard_land <= 0.0:
 		_fail("no landed_hard feedback on a 4m drop")
@@ -238,7 +245,7 @@ func _leg_vehicle() -> void:
 	## not the variable under test — only response latency is.
 	player.global_position = best.global_position + Vector3(1.8, 0.0, 1.8)
 	velocity_zero()
-	_step(10)
+	await _step(10)
 	Input.action_press("interact")
 	var start := _now()
 	var t_in := 0.0
@@ -248,7 +255,7 @@ func _leg_vehicle() -> void:
 			t_in = float(_now() - start) / 60.0
 			break
 	Input.action_release("interact")
-	_step(10)
+	await _step(10)
 	Input.action_press("interact")
 	var start2 := _now()
 	var t_out := 0.0
@@ -258,7 +265,7 @@ func _leg_vehicle() -> void:
 			t_out = float(_now() - start2) / 60.0
 			break
 	Input.action_release("interact")
-	_step(10)
+	await _step(10)
 	report.append("VEHICLE enter=%.3fs exit=%.3fs" % [t_in, t_out])
 	if t_in <= 0.0 or t_in > ENTER_MAX:
 		_fail("vehicle enter latency: %.3fs" % t_in)
@@ -275,7 +282,6 @@ func _leg_swing() -> void:
 		if _swing_frames >= 0:
 			break
 	Input.action_release("swing")
-	_step(90)
 	if _swing_frames < 0:
 		report.append("SWING NO RESPONSE in 0.5s")
 		_fail("bat swing never started within 0.5s of the keypress")
@@ -284,29 +290,49 @@ func _leg_swing() -> void:
 		report.append("SWING t=%.3fs" % t)
 		if t > SWING_MAX:
 			_fail("bat swing response: %.3fs > %.2fs" % [t, SWING_MAX])
-	## cooldown honesty: a second press inside the cooldown must be refused
-	var second := player.call("swing_bat") as bool
-	if second:
-		_fail("bat swing cooldown broken — second swing started immediately")
+	## Cooldown honesty, both sides (issue #387 probe fix): a press 0.3 s
+	## into the 0.9 s cooldown must be refused; a press after it expires
+	## must connect. (The un-awaited-_step version of this leg only ever
+	## tested the refusal, by accident of same-frame execution.)
+	await _step(18) ## 0.3 s — inside the cooldown
+	var inside := player.call("swing_bat") as bool
+	if inside:
+		_fail("bat swing cooldown broken — second swing started inside the window")
 	else:
-		report.append("SWING cooldown holds")
+		report.append("SWING cooldown holds inside 0.3s")
+	await _step(72) ## 1.2 s more — past the 0.9 s cooldown
+	var outside := player.call("swing_bat") as bool
+	if not outside:
+		_fail("bat swing never re-arms after the cooldown")
+	else:
+		report.append("SWING re-arms after cooldown")
 
 
 func _leg_camera() -> void:
+	## The earlier legs drained the stamina pool — stand still until the
+	## legend is fully recovered, or the "sprint" phase walks (winded)
+	## and the FOV kick never engages. The lens is what's under test.
+	while float(player.get("stamina")) < 0.999:
+		await _step(30)
+	## The vehicle leg parks the player beside an auto off the runway —
+	## walk/sprint phases from there hit facades and the lens never sees
+	## speed. Back to the open mall stretch.
+	player.global_position = Vector3(6.0, 1.0, 30.0)
+	player.velocity = Vector3.ZERO
 	Input.action_press("move_forward")
-	_step(150) ## 2.5 s settle at walk
+	await _step(150) ## 2.5 s settle at walk
 	var fov_walk := cam.fov
 	var dist_walk := (cam.global_position - player.global_position).length()
 	Input.action_release("move_forward")
-	_step(60)
+	await _step(60)
 	Input.action_press("move_forward")
 	Input.action_press("run")
-	_step(240) ## 4 s settle at sprint
+	await _step(240) ## 4 s settle at sprint
 	var fov_run := cam.fov
 	var dist_run := (cam.global_position - player.global_position).length()
 	Input.action_release("move_forward")
 	Input.action_release("run")
-	_step(30)
+	await _step(30)
 	var kick := fov_run - fov_walk
 	report.append("CAMERA fov=%.1f->%.1f (kick %.1f) dist=%.2f->%.2f" %
 			[fov_walk, fov_run, kick, dist_walk, dist_run])

@@ -8,6 +8,21 @@ const RUN_SPEED := 11.5
 const FALL_SAFE_SPEED := 14.0
 const MODEL_HEIGHT := 1.78
 
+## Controller weight (issue #387, kills the flimsy): exponential follow
+## rates toward the input target — accel, sprint accel, stop and turn.
+## Numbers are per-second follow constants (t95 ~= 3/k): walk reaches
+## 95% in ~0.29 s, sprint ~0.40 s, a full stop settles in ~0.21 s, a
+## 90-degree turn eases in ~0.22 s. Weight, but never lag.
+const ACCEL_FOLLOW := 10.5
+const ACCEL_SPRINT_FOLLOW := 7.5
+const STOP_FOLLOW := 14.0
+const AIR_CONTROL := 0.35
+const TURN_RATE := 9.0
+## Jump (issue #387): 6.2 m/s off the floor — ~0.77 m apex, ~0.50 s of
+## air. Enough to clear a kerb or a sleeping cow, not enough to reach
+## rooftops.
+const JUMP_VY := 6.2
+
 const Chars := preload("res://scripts/characters.gd")
 const ShadowBlob := preload("res://scripts/shadowblob.gd")
 
@@ -152,22 +167,39 @@ func _physics_process(delta: float) -> void:
 			sprinting = true
 		speed *= run_boost
 		var target := Vector3(input.x * speed, 0.0, input.z * speed)
-		if grip >= 0.999:
-			velocity.x = target.x
-			velocity.z = target.z
-		else:
-			# Slick streets: the body turns while the feet keep sliding.
-			var follow: float = clampf(lerpf(3.5, 18.0, grip) * delta, 0.0, 1.0)
-			velocity.x = lerpf(velocity.x, target.x, follow)
-			velocity.z = lerpf(velocity.z, target.z, follow)
-		rotation.y = atan2(-input.x, -input.z)
+		# Issue #387: the body ACCELERATES toward the target instead of
+		# snapping to it — dry feet grip fast, monsoon-slick streets lag
+		# the same follow toward a lower rate, and the air thins it to a
+		# suggestion. One curve, three surfaces.
+		var follow_dry: float = ACCEL_SPRINT_FOLLOW if sprinting \
+				else ACCEL_FOLLOW
+		var follow: float = clampf(lerpf(3.5, follow_dry, grip) * delta,
+				0.0, 1.0)
+		if not is_on_floor():
+			follow = clampf(follow * AIR_CONTROL, 0.0, 1.0)
+		velocity.x = lerpf(velocity.x, target.x, follow)
+		velocity.z = lerpf(velocity.z, target.z, follow)
+		# The heading eases toward the move direction (TURN_RATE ~9/s:
+		# a 90-degree sweep settles in ~0.22 s) — the old frame-one snap
+		# read as a puppet, not a person.
+		var want_yaw := atan2(-input.x, -input.z)
+		rotation.y = lerp_angle(rotation.y, want_yaw,
+				clampf(TURN_RATE * delta, 0.0, 1.0))
 	else:
-		var stop: float = 60.0 * lerpf(0.3, 1.0, grip)
-		velocity.x = move_toward(velocity.x, 0.0, stop * delta)
-		velocity.z = move_toward(velocity.z, 0.0, stop * delta)
+		# Deceleration carries weight too — but stopping stays crisp:
+		# follow 14/s settles in ~0.21 s so the legend never ice-skates.
+		var stop: float = clampf(lerpf(6.0, STOP_FOLLOW, grip) * delta,
+				0.0, 1.0)
+		velocity.x = lerpf(velocity.x, 0.0, stop)
+		velocity.z = lerpf(velocity.z, 0.0, stop)
 
 	if is_on_floor():
 		velocity.y = 0.0
+		# Jump (issue #387): press while grounded — the arc is tuned to
+		# the feel gates (apex ~0.77 m, air ~0.50 s).
+		if controls_enabled and Input.is_action_just_pressed("jump"):
+			velocity.y = JUMP_VY
+			_air_vy = 0.0
 	else:
 		velocity.y -= 25.0 * delta
 		_air_vy = minf(_air_vy, velocity.y)

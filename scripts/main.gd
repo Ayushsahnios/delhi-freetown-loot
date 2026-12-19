@@ -2615,6 +2615,15 @@ func _update_camera(delta: float) -> void:
 			pos = look_from + (_cam_anchor - look_from).limit_length(clear_len)
 	camera.position = pos
 	camera.look_at(look_from)
+	# FOV kick at speed (issue #387, the feel gate): the lens widens as
+	# the legend sprints or the ride winds out — walk sits at base 75,
+	# full sprint adds ~6, top speed caps at +12. Eased, never snapped.
+	var speed_now: float = Vector2(player.velocity.x,
+			player.velocity.z).length()
+	if current_auto != null:
+		speed_now = current_auto.current_speed()
+	var fov_target: float = 75.0 + clampf((speed_now - 6.5) * 1.2, 0.0, 12.0)
+	camera.fov = lerpf(camera.fov, fov_target, clampf(delta * 2.5, 0.0, 1.0))
 
 
 func _update_day(delta: float) -> void:

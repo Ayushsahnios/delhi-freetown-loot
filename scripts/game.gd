@@ -63,6 +63,10 @@ func _setup_inputs() -> void:
 	_add_keys("move_left", [KEY_A, KEY_LEFT])
 	_add_keys("move_right", [KEY_D, KEY_RIGHT])
 	_add_keys("run", [KEY_SHIFT])
+	# Jump (issue #387): Space clears kerbs and sleeping cows. No pad
+	# binding — every face button is spoken for (interact/horn/swing/
+	# radio/switch), and touch has the stick.
+	_add_keys("jump", [KEY_SPACE])
 	_add_keys("interact", [KEY_E])
 	_add_keys("horn", [KEY_H])
 	# Street-defense bat swing (issue #350): V, R3 on the gamepad.
