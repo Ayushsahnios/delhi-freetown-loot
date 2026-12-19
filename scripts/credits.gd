@@ -37,6 +37,12 @@ func open(from_pause: bool) -> void:
 	visible = true
 	get_tree().paused = true
 	_offset = 0.0
+	# Issue #399: ease in like every other overlay — the clip Control
+	# carries the fade (CanvasLayer has no modulate).
+	if _clip != null:
+		_clip.modulate.a = 0.0
+		var tw := create_tween()
+		tw.tween_property(_clip, "modulate:a", 1.0, 0.14)
 
 
 func close() -> void:

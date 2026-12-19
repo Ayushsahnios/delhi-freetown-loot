@@ -14,7 +14,10 @@ var _game: Node
 var _visible_last_frame := false
 var _settings := {}
 var _resume_btn: Button
+var _rootc: Control
 var _settings_box: VBoxContainer
+var _settings_panel: PanelContainer
+var _settings_header: Label
 var _quality_btn: Button
 
 
@@ -66,6 +69,11 @@ func _process(_delta: float) -> void:
 func _open() -> void:
 	visible = true
 	get_tree().paused = true
+	# Issue #399: the menu eases in (0.14 s) instead of popping — same
+	# treatment the map screen got.
+	_rootc.modulate.a = 0.0
+	var tw := create_tween()
+	tw.tween_property(_rootc, "modulate:a", 1.0, 0.14)
 	_resume_btn.grab_focus()
 	# Pausing is a natural checkpoint: save silently so a browser
 	# refresh right here never loses the run (issue 169).
@@ -74,7 +82,13 @@ func _open() -> void:
 
 
 func _resume() -> void:
-	visible = false
+	# Issue #399: ease out, then drop. The tree unpauses immediately so
+	# input never feels late; the fade is cosmetic only.
+	var tw := create_tween()
+	tw.tween_property(_rootc, "modulate:a", 0.0, 0.12)
+	tw.tween_callback(func() -> void:
+		visible = false
+		_rootc.modulate.a = 1.0)
 	get_tree().paused = false
 
 
@@ -90,13 +104,37 @@ func _quit_to_title() -> void:
 
 
 func _toggle_settings() -> void:
-	_settings_box.visible = not _settings_box.visible
+	_settings_panel.visible = not _settings_panel.visible
+	_settings_header.text = "SETTINGS ▾" if _settings_panel.visible \
+			else "SETTINGS ▸"
 
 
 func _menu_button(parent: Container, text: String) -> Button:
+	## Issue #399: one button treatment on the pause menu too — flat
+	## dark fill, hover lift, focused = fill change + gold border (the
+	## old hairline focus outline was invisible on busy scenes).
 	var b := Button.new()
 	b.text = text
 	b.custom_minimum_size = Vector2(320, 0)
+	var base := StyleBoxFlat.new()
+	base.bg_color = Color(0.10, 0.10, 0.16, 0.92)
+	base.set_corner_radius_all(4)
+	base.content_margin_left = 10.0
+	base.content_margin_right = 10.0
+	base.content_margin_top = 6.0
+	base.content_margin_bottom = 6.0
+	var hover := base.duplicate()
+	hover.bg_color = Color(0.16, 0.16, 0.24, 0.95)
+	var focus := base.duplicate()
+	focus.bg_color = Color(0.14, 0.14, 0.22, 0.97)
+	focus.border_color = Color(1.0, 0.85, 0.2)
+	focus.set_border_width_all(2)
+	var press := base.duplicate()
+	press.bg_color = Color(0.07, 0.07, 0.12, 0.97)
+	b.add_theme_stylebox_override("normal", base)
+	b.add_theme_stylebox_override("hover", hover)
+	b.add_theme_stylebox_override("focus", focus)
+	b.add_theme_stylebox_override("pressed", press)
 	parent.add_child(b)
 	return b
 
@@ -119,6 +157,7 @@ func _make_slider(label_text: String, key: String) -> void:
 	var value := Label.new()
 	value.text = "%d%%" % int(slider.value)
 	value.custom_minimum_size = Vector2(48, 0)
+	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	row.add_child(value)
 	slider.value_changed.connect(func(v: float) -> void:
 		value.text = "%d%%" % int(v)
@@ -126,14 +165,19 @@ func _make_slider(label_text: String, key: String) -> void:
 
 
 func _build() -> void:
+	# Issue #399: CanvasLayer has no modulate — one full-rect Control
+	# root carries the menu so open/close can fade the whole thing.
+	_rootc = Control.new()
+	_rootc.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(_rootc)
 	var dim := ColorRect.new()
 	dim.color = Color(0.04, 0.03, 0.10, 0.72)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(dim)
+	_rootc.add_child(dim)
 
 	var center := CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(center)
+	_rootc.add_child(center)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 12)
 	center.add_child(box)
@@ -166,21 +210,50 @@ func _build() -> void:
 	credits_btn.pressed.connect(func() -> void:
 		visible = false
 		_game._open_credits(true))
-	var settings_btn := _menu_button(box, "SETTINGS")
+	var settings_btn := _menu_button(box, "SETTINGS ▸")
 	settings_btn.pressed.connect(_toggle_settings)
 	var quit_btn := _menu_button(box, "QUIT TO TITLE")
 	quit_btn.pressed.connect(_quit_to_title)
 	var stamp := Label.new()
 	stamp.text = "Delhi Freetown Loot · v%s" % Game.VERSION
 	stamp.add_theme_font_size_override("font_size", 12)
-	stamp.modulate = Color(1.0, 1.0, 1.0, 0.5)
+	stamp.add_theme_color_override("font_outline_color",
+			Color(0.02, 0.02, 0.04, 0.7))
+	stamp.add_theme_constant_override("outline_size", 3)
+	stamp.modulate = Color(1.0, 1.0, 1.0, 0.75)
 	stamp.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(stamp)
 
+	# Issue #399 (audit U12): the settings block is a framed panel with
+	# its own header — it used to float below the version stamp with no
+	# container at all.
+	var settings_panel := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.05, 0.09, 0.92)
+	sb.border_color = Color(1.0, 0.85, 0.2, 0.55)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = 14.0
+	sb.content_margin_right = 14.0
+	sb.content_margin_top = 10.0
+	sb.content_margin_bottom = 12.0
+	settings_panel.add_theme_stylebox_override("panel", sb)
+	settings_panel.visible = false
+	box.add_child(settings_panel)
+	_settings_panel = settings_panel
+	var settings_col := VBoxContainer.new()
+	settings_col.add_theme_constant_override("separation", 8)
+	settings_panel.add_child(settings_col)
+	_settings_header = Label.new()
+	_settings_header.text = "SETTINGS ▸"
+	_settings_header.add_theme_font_size_override("font_size", 13)
+	_settings_header.modulate = Color(1.0, 0.85, 0.2, 0.9)
+	_settings_header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	settings_col.add_child(_settings_header)
 	_settings_box = VBoxContainer.new()
 	_settings_box.add_theme_constant_override("separation", 8)
-	_settings_box.visible = false
-	box.add_child(_settings_box)
+	_settings_box.visible = true
+	settings_col.add_child(_settings_box)
 	_make_slider("MASTER", "master")
 	_make_slider("RADIO", "radio")
 	_make_slider("CITY SOUNDS", "ambient")
@@ -204,7 +277,7 @@ func _build() -> void:
 	quality_row.add_theme_constant_override("separation", 10)
 	_settings_box.add_child(quality_row)
 	var qbtn := Button.new()
-	qbtn.custom_minimum_size = Vector2(320, 0)
+	qbtn.custom_minimum_size = Vector2(300, 0)
 	_quality_btn = qbtn
 	_refresh_quality_label()
 	qbtn.pressed.connect(func() -> void:

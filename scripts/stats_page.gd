@@ -32,6 +32,12 @@ func open(from_pause: bool) -> void:
 	_from_pause = from_pause
 	visible = true
 	get_tree().paused = true
+	# Issue #399: ease in like the pause menu and map.
+	var rootc := _root_control()
+	if rootc != null:
+		rootc.modulate.a = 0.0
+		var tw := create_tween()
+		tw.tween_property(rootc, "modulate:a", 1.0, 0.14)
 	_refresh()
 
 
@@ -125,3 +131,12 @@ func _build() -> void:
 	close_btn.custom_minimum_size = Vector2(180, 0)
 	close_btn.pressed.connect(close)
 	box.add_child(close_btn)
+
+
+func _root_control() -> Control:
+	## CanvasLayer has no modulate — fade the first full-rect Control
+	## child (the page's root panel container family).
+	for child in get_children():
+		if child is Control:
+			return child
+	return null

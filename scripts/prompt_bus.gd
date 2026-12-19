@@ -33,6 +33,11 @@ var _blink: Tween
 
 func _ready() -> void:
 	layer = 14
+	# ALWAYS: the bus must keep ticking through pauses to notice them —
+	# a default-mode child freezes the very frame the modal opens, so
+	# prompts stayed on screen under the pause menu (proof capture
+	# caught it).
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_build()
 
 
