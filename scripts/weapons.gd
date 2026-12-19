@@ -27,6 +27,13 @@ const WEAPONS := [
 
 var current := 0
 var ammo := {"pistol": 12, "smg": 0}
+## Mag layer (issue #395): the pool stays the source of truth; the mag
+## is the loaded count with an auto + manual (F6) reload beat.
+const MAG_SIZES := {"pistol": 8, "smg": 30}
+const RELOAD_TIME := 0.9
+var mags := {"pistol": 8, "smg": 30}
+var _reloading := 0.0
+var _reload_kind := ""
 
 var _player: CharacterBody3D = null
 var _peds: Node = null
@@ -62,6 +69,10 @@ func _process(delta: float) -> void:
 	if _player == null:
 		return
 	_cd = maxf(_cd - delta, 0.0)
+	if _reloading > 0.0:
+		_reloading = maxf(_reloading - delta, 0.0)
+		if _reloading <= 0.0:
+			_finish_reload()
 	if _muzzle_t > 0.0:
 		_muzzle_t = maxf(_muzzle_t - delta, 0.0)
 		if _muzzle != null:
@@ -76,6 +87,8 @@ func _process(delta: float) -> void:
 			return
 	if Input.is_action_just_pressed("cycle_lock"):
 		cycle_lock()
+	if Input.is_action_just_pressed("reload"):
+		_begin_reload(String(def().get("ammo", "")), true)
 	if Input.is_action_pressed("fire"):
 		var def: Dictionary = WEAPONS[current]
 		if def.get("auto", false) or Input.is_action_just_pressed("fire"):
@@ -105,7 +118,47 @@ func grant_ammo(kind: String, count: int) -> void:
 	if not ammo.has(kind):
 		return
 	ammo[kind] = int(ammo[kind]) + count
+	if int(mags.get(kind, 0)) <= 0 and _reloading <= 0.0:
+		# Fresh crate into an empty gun: the mag fills without ceremony.
+		mags[kind] = mini(int(ammo[kind]), int(MAG_SIZES[kind]))
 	ammo_changed.emit(kind, int(ammo[kind]))
+
+
+func _begin_reload(kind: String, manual: bool) -> void:
+	## Reload beat (issue #395): 0.9 s of rack time — mag-out click,
+	## then the mag-in clack lands with the counter. F6 forces it early.
+	if _reloading > 0.0 or not MAG_SIZES.has(kind):
+		return
+	if int(mags[kind]) >= int(MAG_SIZES[kind]) and manual:
+		return
+	if int(ammo[kind]) <= 0:
+		if manual and _toast.is_valid():
+			_toast.call("NOTHING TO RELOAD — the pocket is empty")
+		return
+	_reloading = RELOAD_TIME
+	_reload_kind = kind
+	if _audio != null and _audio.has_method("reload_click"):
+		_audio.reload_click(false)
+
+
+func _finish_reload() -> void:
+	var kind := _reload_kind
+	_reload_kind = ""
+	if not MAG_SIZES.has(kind):
+		return
+	if int(ammo[kind]) <= 0:
+		return
+	mags[kind] = mini(int(ammo[kind]), int(MAG_SIZES[kind]))
+	ammo_changed.emit(kind, int(ammo[kind]))
+	if _audio != null and _audio.has_method("reload_click"):
+		_audio.reload_click(true)
+
+
+func mag_state(kind: String) -> Dictionary:
+	## HUD/gate view: loaded + reserve.
+	return {"mag": int(mags.get(kind, 0)),
+			"pool": int(ammo.get(kind, 0)),
+			"reloading": _reloading}
 
 
 ## ---------------------------------------------------------------- firing
@@ -119,12 +172,26 @@ func fire() -> void:
 		_fire_melee(def)
 		return
 	var kind := String(def["ammo"])
+	if _reloading > 0.0:
+		return
+	if int(mags[kind]) <= 0:
+		# Auto-reload (issue #395): mag runs dry — rack a fresh one if
+		# the pool has anything left, else say so.
+		if int(ammo[kind]) > 0:
+			_begin_reload(kind, false)
+			_cd = 0.2
+		else:
+			if _toast.is_valid():
+				_toast.call("OUT OF ROUNDS — find an ammo crate")
+			_cd = 0.25
+		return
 	if int(ammo[kind]) <= 0:
-		if _toast.is_valid() and _cd <= float(def["rate"]):
+		if _toast.is_valid():
 			_toast.call("OUT OF ROUNDS — find an ammo crate")
 		_cd = 0.25
 		return
 	ammo[kind] = int(ammo[kind]) - 1
+	mags[kind] = int(mags[kind]) - 1
 	ammo_changed.emit(kind, int(ammo[kind]))
 	_shoot(def, kind)
 

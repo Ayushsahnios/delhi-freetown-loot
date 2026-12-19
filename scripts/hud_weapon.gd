@@ -52,11 +52,13 @@ func _draw() -> void:
 	_draw_icon(icon, Vector2(120.0, 8.0), ink)
 	var label := String(def.get("name", ""))
 	var ammo_txt := ""
-	match icon:
-		"pistol":
-			ammo_txt = "%d rds" % _ammo_p
-		"smg":
-			ammo_txt = "%d rds" % _ammo_s
+	# Mag layer (issue #395): loaded count + reserve, RACKING mid-reload.
+	if (icon == "pistol" or icon == "smg") and _weapons != null:
+		var magst: Dictionary = _weapons.mag_state(
+				String(def.get("ammo", "")))
+		ammo_txt = "%d/%d" % [int(magst["mag"]), int(magst["pool"])]
+		if float(magst["reloading"]) > 0.0:
+			ammo_txt = "RACKING…"
 	var line := label if ammo_txt == "" else "%s  ·  %s" % [label, ammo_txt]
 	# Name + count, right-aligned to the column edge, outlined.
 	var w := ThemeDB.fallback_font.get_string_size(line,

@@ -106,6 +106,12 @@ var _gun_player: AudioStreamPlayer
 var _gun_pistol: AudioStreamWAV
 var _gun_smg: AudioStreamWAV
 var _impact_player: AudioStreamPlayer
+var _reload_player: AudioStreamPlayer
+var _reload_wav_out: AudioStreamWAV
+var _reload_wav_in: AudioStreamWAV
+var _yelp_player: AudioStreamPlayer
+var _dj_player: AudioStreamPlayer
+var _dj_stings: Array = []
 var _jingle_player: AudioStreamPlayer
 var _distant_players: Array[AudioStreamPlayer] = []
 var _rng := RandomNumberGenerator.new()
@@ -202,6 +208,21 @@ func setup() -> void:
 	_impact_player.stream = _make_impact_tick()
 	_impact_player.volume_db = -12.0
 	add_child(_impact_player)
+	_reload_player = AudioStreamPlayer.new()
+	_reload_wav_out = _make_reload_click(false)
+	_reload_wav_in = _make_reload_click(true)
+	_reload_player.stream = _reload_wav_out
+	_reload_player.volume_db = -10.0
+	add_child(_reload_player)
+	_yelp_player = AudioStreamPlayer.new()
+	_yelp_player.stream = _make_ped_yelp()
+	_yelp_player.volume_db = -11.0
+	add_child(_yelp_player)
+	_dj_player = AudioStreamPlayer.new()
+	_dj_stings = [_make_dj_sting(0), _make_dj_sting(1), _make_dj_sting(2)]
+	_dj_player.stream = _dj_stings[0]
+	_dj_player.volume_db = -9.0
+	add_child(_dj_player)
 	add_child(_thunk_player)
 	_jingle_player = AudioStreamPlayer.new()
 	_jingle_player.stream = _make_jingle()
@@ -454,6 +475,33 @@ func board_clack(db := -15.0) -> void:
 	_clack_player.play()
 
 
+func reload_click(mag_in: bool) -> void:
+	## Issue #395: the two-stage rack — a dry mag-out click at the
+	## start, a heavier mag-in clack when the counter lands.
+	if _reload_player == null:
+		return
+	_reload_player.stream = _reload_wav_in if mag_in else _reload_wav_out
+	_reload_player.pitch_scale = _rng.randf_range(0.95, 1.06)
+	_reload_player.play()
+
+func ped_yelp() -> void:
+	## Issue #395: the knocked-down reaction — two fast falling tones,
+	## more yelp than voice, distinct from every mechanical thud.
+	if _yelp_player == null:
+		return
+	if not _yelp_player.playing:
+		_yelp_player.pitch_scale = _rng.randf_range(0.9, 1.12)
+		_yelp_player.play()
+
+func dj_sting(station := 0) -> void:
+	## Issue #395: the DJ bed between tracks — a station-keyed
+	## three-note sting so the link reads as a radio break, not silence.
+	if _dj_player == null:
+		return
+	_dj_player.stream = _dj_stings[clampi(station, 0,
+			_dj_stings.size() - 1)]
+	_dj_player.play()
+
 func gunshot(kind := "pistol") -> void:
 	## Issue #388: street gunfire — a dry synthesized pop (pistol) or a
 	## tight three-round burst (SMG). Loud enough to read as danger,
@@ -474,6 +522,65 @@ func impact_tick() -> void:
 		return
 	if not _impact_player.playing:
 		_impact_player.play()
+
+func _make_reload_click(mag_in: bool) -> AudioStreamWAV:
+	## Rack foley: mag-out is a dry click (2 ms), mag-in a clack with a
+	## body knock (60 ms) — the counter landing has weight.
+	var dur := 0.02 if not mag_in else 0.07
+	var frames := int(MIX_RATE * dur)
+	var bytes := PackedByteArray()
+	bytes.resize(frames * 2)
+	for i in frames:
+		var t := float(i) / MIX_RATE
+		var env := exp(-90.0 * t)
+		var click: float = (_rng.randf() * 2.0 - 1.0) * 0.9 * env
+		var knock := 0.0
+		if mag_in:
+			knock = sin(TAU * 180.0 * t) * 0.4 * exp(-40.0 * t)
+		bytes.encode_s16(i * 2, int(clampf(
+				(click + knock) * 0.7, -1.0, 1.0) * 32767.0))
+	return _wav(bytes, false)
+
+func _make_ped_yelp() -> AudioStreamWAV:
+	## Two falling tones (~0.16 s): 620->430 Hz — a cartoon-safe yelp
+	## that reads as a person, not a machine.
+	var frames := int(MIX_RATE * 0.16)
+	var bytes := PackedByteArray()
+	bytes.resize(frames * 2)
+	var phase := 0.0
+	for i in frames:
+		var t := float(i) / MIX_RATE
+		var f := lerpf(620.0, 430.0, t / 0.16)
+		phase += TAU * f / MIX_RATE
+		var env := pow(maxf(1.0 - t / 0.16, 0.0), 1.6)
+		var sample := tanh(1.6 * sin(phase)) * 0.5 * env
+		bytes.encode_s16(i * 2, int(clampf(sample, -1.0, 1.0) * 32767.0))
+	return _wav(bytes, false)
+
+func _make_dj_sting(station: int) -> AudioStreamWAV:
+	## Station-keyed three-note radio-break sting (~0.5 s): dhol-flavored
+	## bounce on 1, bansuri lift on 2, club stab on 3.
+	var roots := [[262.0, 392.0, 523.0], [330.0, 415.0, 494.0],
+			[294.0, 370.0, 440.0]]
+	var notes: Array = roots[clampi(station, 0, 2)]
+	var total := 0.5
+	var frames := int(MIX_RATE * total)
+	var bytes := PackedByteArray()
+	bytes.resize(frames * 2)
+	for i in frames:
+		var t := float(i) / MIX_RATE
+		var sample := 0.0
+		for n in range(notes.size()):
+			var start := 0.14 * n
+			var nt := t - start
+			if nt >= 0.0 and nt < 0.22:
+				var env := pow(maxf(1.0 - nt / 0.22, 0.0), 2.2)
+				var f: float = notes[n]
+				sample += sin(TAU * f * nt) * env
+				sample += sin(TAU * f * 2.0 * nt) * env * 0.25
+		bytes.encode_s16(i * 2, int(clampf(sample * 0.5, -1.0, 1.0)
+				* 32767.0))
+	return _wav(bytes, false)
 
 func _make_gunshot(kind := "pistol") -> AudioStreamWAV:
 	## Procedural gunfire: a 6 ms noise-crack with a 90 Hz body thump,
