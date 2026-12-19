@@ -43,6 +43,8 @@ const HudStars := preload("res://scripts/hud_stars.gd")
 const WeaponsScript := preload("res://scripts/weapons.gd")
 const PickupsScript := preload("res://scripts/pickups.gd")
 const PostOverlayScript := preload("res://scripts/post_overlay.gd")
+const SafehouseScript := preload("res://scripts/safehouse.gd")
+const ArmsShopScript := preload("res://scripts/arms_shop.gd")
 const HudWeaponScript := preload("res://scripts/hud_weapon.gd")
 const FoodScript := preload("res://scripts/food.gd")
 const InteriorsScript := preload("res://scripts/interiors.gd")
@@ -184,6 +186,9 @@ var _hud_weapon: Control = null
 var _hud_armor_bg: ColorRect
 var _hud_armor_fill: ColorRect
 var _shake_amp := 0.0
+## Economy sinks (issue #394).
+var _safehouse: Node3D = null
+var _arms_shop: Node3D = null
 var _paan_shops: Array[Vector3] = []
 var _paan_table_mesh: Mesh
 var _paan_crate_mesh: Mesh
@@ -2025,6 +2030,24 @@ func _start_game(def: Dictionary, save: Dictionary = {}) -> void:
 	_pickups.setup(player, _landmarks, _pickup_spots(),
 			Callable(self, "_show_toast"))
 	_pickups.granted.connect(_on_pickup_granted)
+	# Economy sinks (issue #394): the flat and the back-alley arms
+	# counter — money goes IN somewhere now.
+	_safehouse = SafehouseScript.new()
+	add_child(_safehouse)
+	_safehouse.setup(Vector3(-9.0, 0.0, 44.0), _prompt_bus,
+			Callable(_missions, "spend"), Callable(self, "_sleep_at_home"),
+			Callable(self, "_show_toast"))
+	_safehouse.restore_owned(bool(save.get("safehouse", false)))
+	_safehouse.bought.connect(func() -> void:
+		if _minimap != null:
+			_minimap.set_property(_safehouse.marker_pos()))
+	if _safehouse.owned() and _minimap != null:
+		_minimap.set_property(_safehouse.marker_pos())
+	_arms_shop = ArmsShopScript.new()
+	add_child(_arms_shop)
+	_arms_shop.setup(Vector3(-14.0, 0.0, 68.0), _prompt_bus,
+			Callable(_missions, "spend"),
+			Callable(self, "_arms_grant"), Callable(self, "_show_toast"))
 	_hud_weapon = HudWeaponScript.new()
 	_hud_weapon.setup(_weapons)
 	_hud_name.get_parent().add_child(_hud_weapon)
@@ -2347,6 +2370,10 @@ func _process(delta: float) -> void:
 	_taxi.tick(delta, current_auto, player)
 	_courier.tick(delta, player)
 	_tick_paan_bribe(delta)
+	if _safehouse != null:
+		_safehouse.tick(player.global_position, not _dead)
+	if _arms_shop != null:
+		_arms_shop.tick(player.global_position)
 
 
 func _on_bump_hit(strength: float) -> void:
@@ -2912,6 +2939,34 @@ func _on_armor_changed(armor: float) -> void:
 	_hud_armor_fill.size.x = 216.0 * clampf(
 			armor / HealthScript.MAX_ARMOR, 0.0, 1.0)
 
+
+func _sleep_at_home(cmd := "sleep") -> void:
+	## Safehouse bed (issue #394): fade out, jump to the chai-cart hour,
+	## heal to full, checkpoint. The day ledger still fires at its own
+	## midnight — sleeping skips the night, not the books.
+	if _fade == null:
+		return
+	var tw := create_tween()
+	tw.tween_property(_fade, "color:a", 1.0, 0.5)
+	tw.tween_callback(func() -> void:
+		day_t = SafehouseScript.MORNING
+		_prev_day_t = day_t
+		if _health != null:
+			_health.heal(200.0)
+		_show_toast("SLEPT TILL MORNING · right as rain")
+		_autosave_silent())
+	tw.tween_property(_fade, "color:a", 0.0, 0.6)
+
+func _arms_grant(kind: String) -> void:
+	## Arms counter stock (issue #394): rounds land in the pools, vests
+	## on the body — same grants as the street crates.
+	match kind:
+		"armor":
+			if _health != null:
+				_health.grant_armor(50.0)
+		_:
+			if _weapons != null:
+				_weapons.grant_ammo(kind, 12 if kind == "pistol" else 40)
 
 func _combat_shake(strength: float) -> void:
 	## Issue #388: recoil kick — a short camera jitter that decays in
@@ -3492,6 +3547,7 @@ func _collect_save() -> Dictionary:
 		"day_t": day_t,
 		"missions_completed": _missions.completed,
 		"respect": _missions.respect,
+		"safehouse": _safehouse != null and _safehouse.owned(),
 		"day_ledger": _missions.ledger_snapshot(),
 		"legend_payoffs": _missions.payoffs_snapshot(),
 	}

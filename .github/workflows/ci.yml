@@ -65,6 +65,12 @@ jobs:
           timeout 240 godot --headless --path . res://scenes/combat_check.tscn 2>&1 | tee /tmp/combat.log
           grep -q "COMBAT-RESULT: PASS" /tmp/combat.log
 
+      - name: Economy loop gate (issue 394)
+        run: |
+          set -o pipefail
+          timeout 240 godot --headless --path . res://scenes/economy_check.tscn 2>&1 | tee /tmp/econ.log
+          grep -q "ECONOMY-RESULT: PASS" /tmp/econ.log
+
       - name: Giver system gate (issue 393)
         run: |
           set -o pipefail

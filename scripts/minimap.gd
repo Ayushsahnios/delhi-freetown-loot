@@ -78,6 +78,13 @@ func set_roadblocks(pts: Array[Vector3]) -> void:
 	_roadblock_pts = pts
 
 
+var _property := Vector3.INF
+
+func set_property(pos: Vector3) -> void:
+	## Safehouse marker (issue #394): gold house square, pinned to the
+	## rim when far — home reads from anywhere.
+	_property = pos
+
 func set_wanted(stars: int) -> void:
 	_wanted = stars
 
@@ -121,6 +128,17 @@ func _draw() -> void:
 			_blip(pt, flash, 3.0, true)
 		for pt in _roadblock_pts:
 			_barrier(pt)
+	if _property.is_finite():
+		var h: Vector2 = Vector2(_property.x - _pos.x,
+				_property.z - _pos.z).rotated(_heading) * _scale
+		var hlim := SIZE / 2.0 - 10.0
+		if h.length() > hlim:
+			h = h.normalized() * hlim
+		var hp := _center + h
+		draw_rect(Rect2(hp - Vector2(3.5, 3.5), Vector2(7.0, 7.0)),
+				Color(1.0, 0.85, 0.2), true)
+		draw_rect(Rect2(hp - Vector2(4.5, 4.5), Vector2(9.0, 9.0)),
+				Color(0.0, 0.0, 0.0, 0.5), false, 1.2)
 	var north := _center + Vector2(0.0, -1.0).rotated(_heading) \
 			* (SIZE / 2.0 - 18.0)
 	# Issue #398 (audit U8): the compass letter gets a dark offset pass
