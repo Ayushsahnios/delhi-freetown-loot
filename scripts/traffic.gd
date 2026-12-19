@@ -742,6 +742,21 @@ func nearest_enterable(pos: Vector3, max_dist: float) -> Dictionary:
 	return best
 
 
+func carjack_nearest(pos: Vector3, max_d := 6.5) -> Dictionary:
+	## Issue #389: the nearest running vehicle within arm's reach —
+	## returns its live state dict (pos/heading/kind) without removing
+	## it; the caller follows up with take_vehicle(id) to convert it.
+	## Heavy classes count too: any machine on the street is jackable.
+	var best: Dictionary = {}
+	var bd := max_d
+	for v in _vehicles:
+		var d: float = (Vector3(v.pos.x, pos.y, v.pos.z) - pos).length()
+		if d < bd:
+			bd = d
+			best = v
+	return best
+
+
 func take_vehicle(id: int) -> void:
 	## Remove a traffic vehicle (the player took it over) and spawn a
 	## replacement so street density stays constant. The freed MultiMesh

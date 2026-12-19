@@ -425,6 +425,17 @@ func set_wetness(w: float) -> void:
 	_wetness = clampf(w, 0.0, 1.0)
 
 
+func corner_squeal(strength := 1.0) -> void:
+	## Tyre screech (issue #389): the cornering squeal — same voice as
+	## the brake squeal, played at its own level and rate-limited the
+	## same way so a long drift reads as one scream, not a machine gun.
+	if _squeal_player == null or _squeal_cd > 0.0:
+		return
+	_squeal_player.volume_db = lerpf(-14.0, -8.0,
+			clampf(strength, 0.0, 1.0))
+	_squeal_player.play()
+	_squeal_cd = 0.42
+
 func thunder() -> void:
 	if _thunder_player == null:
 		return
