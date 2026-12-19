@@ -40,6 +40,9 @@ const RouteArrowScript := preload("res://scripts/route_arrow.gd")
 const CharactersScript := preload("res://scripts/characters.gd")
 const PromptBus := preload("res://scripts/prompt_bus.gd")
 const HudStars := preload("res://scripts/hud_stars.gd")
+const WeaponsScript := preload("res://scripts/weapons.gd")
+const PickupsScript := preload("res://scripts/pickups.gd")
+const HudWeaponScript := preload("res://scripts/hud_weapon.gd")
 const FoodScript := preload("res://scripts/food.gd")
 const InteriorsScript := preload("res://scripts/interiors.gd")
 const WardrobeScript := preload("res://scripts/wardrobe.gd")
@@ -171,6 +174,13 @@ var _hud_hp_text: Label
 var _hud_stars: Control
 ## Issue #398: the one bottom-band prompt + toast surface (audit U1/U18).
 var _prompt_bus: CanvasLayer
+## Combat core (issue #388).
+var _weapons: Node = null
+var _pickups: Node3D = null
+var _hud_weapon: Control = null
+var _hud_armor_bg: ColorRect
+var _hud_armor_fill: ColorRect
+var _shake_amp := 0.0
 var _paan_shops: Array[Vector3] = []
 var _paan_table_mesh: Mesh
 var _paan_crate_mesh: Mesh
@@ -1557,6 +1567,20 @@ func _build_hud() -> void:
 	UiStyle.outline(_hud_day, 5)
 	layer.add_child(_hud_day)
 
+	# Armor vest rail (issue #388): blue, above the HP bar, only up
+	# while the vest holds charge.
+	_hud_armor_bg = ColorRect.new()
+	_hud_armor_bg.color = Color(0.0, 0.0, 0.0, 0.55)
+	_hud_armor_bg.position = Vector2(16, 84)
+	_hud_armor_bg.size = Vector2(220, 8)
+	_hud_armor_bg.visible = false
+	layer.add_child(_hud_armor_bg)
+	_hud_armor_fill = ColorRect.new()
+	_hud_armor_fill.color = Color(0.35, 0.55, 0.95)
+	_hud_armor_fill.position = Vector2(18, 86)
+	_hud_armor_fill.size = Vector2(216, 4)
+	_hud_armor_fill.visible = false
+	layer.add_child(_hud_armor_fill)
 	_hud_hp_bg = ColorRect.new()
 	_hud_hp_bg.color = Color(0.0, 0.0, 0.0, 0.55)
 	_hud_hp_bg.position = Vector2(16, 96)
@@ -1976,11 +2000,29 @@ func _start_game(def: Dictionary, save: Dictionary = {}) -> void:
 	_police.roadblock_crash.connect(_on_roadblock_crash)
 	player.landed_hard.connect(_on_landed_hard)
 	player.stamina_changed.connect(_on_stamina_changed)
+	# Combat core (issue #388): tools, rounds, vests and the street
+	# crates that refill them.
+	_weapons = WeaponsScript.new()
+	add_child(_weapons)
+	_weapons.link(player, _peds, _police, _audio,
+			Callable(self, "_show_toast"), Callable(self, "_combat_shake"))
+	_weapons.weapon_changed.connect(func(_i: int) -> void:
+		if _hud_weapon != null:
+			_hud_weapon.queue_redraw())
+	_pickups = PickupsScript.new()
+	add_child(_pickups)
+	_pickups.setup(player, _landmarks, _pickup_spots(),
+			Callable(self, "_show_toast"))
+	_pickups.granted.connect(_on_pickup_granted)
+	_hud_weapon = HudWeaponScript.new()
+	_hud_weapon.setup(_weapons)
+	_hud_name.get_parent().add_child(_hud_weapon)
 	_health = HealthScript.new()
 	add_child(_health)
 	_health.changed.connect(_on_health_changed)
 	_health.damaged.connect(_on_health_damaged)
 	_health.died.connect(_on_died)
+	_health.armor_changed.connect(_on_armor_changed)
 	_hud_hp_bg.visible = true
 	_hud_hp_fill.visible = true
 	_hud_hp_text.visible = true
@@ -2206,10 +2248,8 @@ func _process(delta: float) -> void:
 			_hud_radio.text = _radio.cycle_station()
 			_show_toast(_hud_radio.text)
 			_flash_hud_radio()
-		if Input.is_action_just_pressed("debug_hurt"):
-			_health.damage(25.0)
-		if current_auto == null and not _metro_riding and Input.is_action_just_pressed("debug_fall"):
-			player.global_position += Vector3(0.0, 22.0, 0.0)
+		# X/C debug binds retired (issue #388): fire and lock-cycle own
+		# those letters now.
 		if Input.is_action_just_pressed("save"):
 			_save_game()
 		if Input.is_action_just_pressed("map") and not _map_screen.visible \
@@ -2624,6 +2664,14 @@ func _update_camera(delta: float) -> void:
 		speed_now = current_auto.current_speed()
 	var fov_target: float = 75.0 + clampf((speed_now - 6.5) * 1.2, 0.0, 12.0)
 	camera.fov = lerpf(camera.fov, fov_target, clampf(delta * 2.5, 0.0, 1.0))
+	# Recoil shake (issue #388): decays fast, applied AFTER the look-at so
+	# the aim stays honest — the frame jitters, the aim does not.
+	if _shake_amp > 0.002:
+		camera.position += Vector3(
+				randf_range(-_shake_amp, _shake_amp),
+				randf_range(-_shake_amp, _shake_amp) * 0.6,
+				0.0)
+		_shake_amp = maxf(_shake_amp - delta * 1.8, 0.0)
 
 
 func _update_day(delta: float) -> void:
@@ -2737,6 +2785,53 @@ func _on_thunder(strength: float) -> void:
 
 
 # ---------------------------------------------------------------- health
+
+func _pickup_spots() -> Array:
+	## Issue #388: crate/kid/vest stations — hand-placed on the road
+	## network near the landmarks players actually cross. Session-only.
+	return [
+		{"kind": "pistol", "pos": Vector3(6.0, 0.0, 12.0)},
+		{"kind": "pistol", "pos": Vector3(-40.0, 0.0, 6.0)},
+		{"kind": "smg", "pos": Vector3(52.0, 0.0, 6.0)},
+		{"kind": "smg", "pos": Vector3(6.0, 0.0, -80.0)},
+		{"kind": "health", "pos": Vector3(-98.0, 0.0, 6.0)},
+		{"kind": "health", "pos": Vector3(144.0, 0.0, 6.0)},
+		{"kind": "health", "pos": Vector3(6.0, 0.0, -190.0)},
+		{"kind": "armor", "pos": Vector3(98.0, 0.0, 6.0)},
+		{"kind": "armor", "pos": Vector3(-144.0, 0.0, 6.0)},
+	]
+
+
+func _on_pickup_granted(kind: String, amount: int) -> void:
+	## Street crates (issue #388): rounds land in the pools, vests on
+	## the body, kits in the pool.
+	match kind:
+		"health":
+			_health.heal(float(amount))
+		"armor":
+			_health.grant_armor(float(amount))
+		_:
+			if _weapons != null:
+				_weapons.grant_ammo(kind, amount)
+
+
+func _on_armor_changed(armor: float) -> void:
+	## Vest rail (issue #388): visible while charged, the fill draining
+	## with every absorbed round.
+	if _hud_armor_bg == null:
+		return
+	var on := armor > 0.5
+	_hud_armor_bg.visible = on
+	_hud_armor_fill.visible = on
+	_hud_armor_fill.size.x = 216.0 * clampf(
+			armor / HealthScript.MAX_ARMOR, 0.0, 1.0)
+
+
+func _combat_shake(strength: float) -> void:
+	## Issue #388: recoil kick — a short camera jitter that decays in
+	## _update_camera. Capped so an SMG burst never turns into soup.
+	_shake_amp = minf(_shake_amp + strength, 0.5)
+
 
 func _on_health_changed(hp: float, max_hp: float) -> void:
 	var ratio: float = hp / max_hp

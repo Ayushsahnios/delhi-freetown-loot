@@ -41,6 +41,12 @@ const SCATTER_RADIUS := 18.0
 ## Issue #350: a bat swing only reaches the crowd right beside the
 ## player — a shove, not a horn blast.
 const BAT_SHOVE_RADIUS := 5.2
+## Combat (issue #388): knockdown + gunfire panic. A knocked walker is
+## out of the fight for a beat, then bolts. No harm states, no gore —
+## they get up and run.
+const KNOCK_TIME := 2.2
+const GUN_PANIC_RADIUS := 16.0
+const GUN_KNOCK_RADIUS := 2.6
 const REJOIN_SPEED := 5.5
 const REJOIN_LIMIT := 4.0
 const ZONE_EXTRA := 40
@@ -329,6 +335,19 @@ func _physics_process(delta: float) -> void:
 			_place(v)
 		if v.cd > 0.0:
 			v.cd -= delta
+		if v.knock > 0.0:
+			# Down (issue #388): frozen on the pavement, the pose held by
+			# _animate; when the timer ends the walker bolts.
+			v.knock -= delta
+			if v.knock <= 0.0:
+				v.knock = 0.0
+				v.panic = PANIC_TIME
+				v.panic_dir = Vector3(_rng.randf_range(-1.0, 1.0),
+						0.0, _rng.randf_range(-1.0, 1.0)).normalized()
+				_animate(v)
+			else:
+				_animate(v)
+				continue
 		if v.panic > 0.0 or v.rejoin > 0.0:
 			_flee_tick(v, delta)
 		else:
@@ -586,6 +605,35 @@ func _scatter(origin: Vector3, radius: float = SCATTER_RADIUS) -> void:
 		v.panic_dir = away.normalized().rotated(Vector3.UP, _rng.randf_range(-0.6, 0.6))
 
 
+func gun_panic(pos: Vector3) -> void:
+	## Issue #388: a shot rings out — the crowd bolts (wider than the
+	## horn scatter, same machinery). Hawkers duck behind their stalls
+	## and stay.
+	_scatter(pos, GUN_PANIC_RADIUS)
+
+func knockdown_at(pos: Vector3, radius := GUN_KNOCK_RADIUS) -> int:
+	## Issue #388: rounds/shoves landing — the walkers inside the radius
+	## go down (no harm states: they lie for a beat, then flee). Returns
+	## the count hit, for the combat gate.
+	var n := 0
+	for v in _peds:
+		if not v.hawker.is_empty() or v.knock > 0.0:
+			continue
+		if not v.lead and v.pair >= 0:
+			continue
+		var p: Vector3 = v.pos
+		if Vector2(p.x - pos.x, p.z - pos.z).length() > radius:
+			continue
+		if not bool(v.visible):
+			continue
+		_clear_pause(v)
+		v.knock = KNOCK_TIME
+		v.panic = 0.0
+		v.rejoin = 0.0
+		_animate(v)
+		n += 1
+	return n
+
 func bat_shove(origin: Vector3) -> void:
 	## Issue #350: defensive bat swing — the walkers a step away stagger
 	## back (tight radius, knock-back only, no harm states of any kind).
@@ -818,6 +866,17 @@ func _animate(v: Dictionary) -> void:
 	if node == null:
 		return
 	var grounded := Vector3(v.pos.x, _ground_y(v.pos.x, v.pos.z), v.pos.z)
+	if v.knock > 0.0:
+		# Flat on the pavement (issue #388): lying still, facing the sky,
+		# the fall eased by the remaining knock timer so it reads as a
+		# tumble, not a snap.
+		var fall: float = clampf(1.0 - v.knock / KNOCK_TIME, 0.0, 1.0)
+		var x_tilt: float = lerpf(0.12, PI * 0.46, fall)
+		node.global_transform = Transform3D(
+				Basis(Vector3.UP, v.heading) * Basis(Vector3.RIGHT, x_tilt),
+				grounded + Vector3(0.0, 0.12, 0.0))
+		_chars.play(v.anims, v.ap, "idle", 0.0)
+		return
 	node.global_transform = Transform3D(Basis(Vector3.UP, v.heading), grounded)
 	if v.panic > 0.0 or v.rejoin > 0.0:
 		_chars.play(v.anims, v.ap, "run", 1.1)
@@ -854,6 +913,7 @@ func _new_ped(zone: bool) -> Dictionary:
 		"phone": false, "pause": 0.0, "pkind": "", "pcd": 0.0, "hawker": {},
 		"age": "adult", "street": "",
 		"pair": -1, "lead": true, "side": 1.0, "bseat": null,
+		"knock": 0.0,
 		"barrived": false, "bgo": Vector3.ZERO,
 	}
 

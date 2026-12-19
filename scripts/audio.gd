@@ -102,6 +102,10 @@ var _ambient_player: AudioStreamPlayer
 var _rain_player: AudioStreamPlayer
 var _thunder_player: AudioStreamPlayer
 var _thunk_player: AudioStreamPlayer
+var _gun_player: AudioStreamPlayer
+var _gun_pistol: AudioStreamWAV
+var _gun_smg: AudioStreamWAV
+var _impact_player: AudioStreamPlayer
 var _jingle_player: AudioStreamPlayer
 var _distant_players: Array[AudioStreamPlayer] = []
 var _rng := RandomNumberGenerator.new()
@@ -188,6 +192,16 @@ func setup() -> void:
 	add_child(_thunder_player)
 	_thunk_player = AudioStreamPlayer.new()
 	_thunk_player.stream = _make_thunk()
+	_gun_player = AudioStreamPlayer.new()
+	_gun_pistol = _make_gunshot("pistol")
+	_gun_smg = _make_gunshot("smg")
+	_gun_player.stream = _gun_pistol
+	_gun_player.volume_db = -6.0
+	add_child(_gun_player)
+	_impact_player = AudioStreamPlayer.new()
+	_impact_player.stream = _make_impact_tick()
+	_impact_player.volume_db = -12.0
+	add_child(_impact_player)
 	add_child(_thunk_player)
 	_jingle_player = AudioStreamPlayer.new()
 	_jingle_player.stream = _make_jingle()
@@ -428,6 +442,65 @@ func board_clack(db := -15.0) -> void:
 	_clack_player.volume_db = db
 	_clack_player.play()
 
+
+func gunshot(kind := "pistol") -> void:
+	## Issue #388: street gunfire — a dry synthesized pop (pistol) or a
+	## tight three-round burst (SMG). Loud enough to read as danger,
+	## soft-clipped under the horn; no sample assets.
+	if _gun_player == null:
+		return
+	if kind == "smg":
+		_gun_player.stream = _gun_smg
+		_gun_player.pitch_scale = _rng.randf_range(0.96, 1.05)
+	else:
+		_gun_player.stream = _gun_pistol
+		_gun_player.pitch_scale = _rng.randf_range(0.94, 1.07)
+	_gun_player.play()
+
+func impact_tick() -> void:
+	## A round landing on the vest/crowd: short cloth-thud, quiet.
+	if _impact_player == null:
+		return
+	if not _impact_player.playing:
+		_impact_player.play()
+
+func _make_gunshot(kind := "pistol") -> AudioStreamWAV:
+	## Procedural gunfire: a 6 ms noise-crack with a 90 Hz body thump,
+	## ~140 ms decay. SMG = the same crack x3 at 12 ms spacing.
+	var bursts := 1 if kind == "pistol" else 3
+	var total := 0.14 if bursts == 1 else 0.17
+	var frames := int(MIX_RATE * total)
+	var bytes := PackedByteArray()
+	bytes.resize(frames * 2)
+	var _phase := 0.0
+	for i in frames:
+		var t := float(i) / MIX_RATE
+		var sample := 0.0
+		for b in bursts:
+			var bt := t - 0.012 * b
+			if bt >= 0.0 and bt < 0.05:
+				var env := pow(maxf(1.0 - bt / 0.05, 0.0), 3.0)
+				var crack: float = (_rng.randf() * 2.0 - 1.0) * 0.5
+				_phase += TAU * lerpf(160.0, 70.0, bt / 0.05) / MIX_RATE
+				sample += (crack + sin(_phase) * 0.7) * env
+		sample = tanh(1.8 * sample) * 0.8
+		bytes.encode_s16(i * 2, int(clampf(sample, -1.0, 1.0) * 32767.0))
+	return _wav(bytes, false)
+
+func _make_impact_tick() -> AudioStreamWAV:
+	## Round-on-target: 60 ms low knock, quiet — the hit feedback half
+	## of the gunshot.
+	var frames := int(MIX_RATE * 0.06)
+	var bytes := PackedByteArray()
+	bytes.resize(frames * 2)
+	var phase := 0.0
+	for i in frames:
+		var t := float(i) / MIX_RATE
+		phase += TAU * lerpf(120.0, 60.0, t / 0.06) / MIX_RATE
+		var env := exp(-30.0 * t)
+		var sample := tanh(1.5 * sin(phase)) * 0.5 * env
+		bytes.encode_s16(i * 2, int(clampf(sample, -1.0, 1.0) * 32767.0))
+	return _wav(bytes, false)
 
 func thunk(strength := 1.0) -> void:
 	## Chassis taking a speed bump (issue #69): low thud behind a click,

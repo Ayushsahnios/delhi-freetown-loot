@@ -59,6 +59,18 @@ jobs:
           timeout 120 godot --headless --path . res://scenes/police_check.tscn 2>&1 | tee /tmp/police.log
           grep -q "verdict=PASS" /tmp/police.log
 
+      - name: Combat loop gate (issue 388)
+        run: |
+          set -o pipefail
+          timeout 240 godot --headless --path . res://scenes/combat_check.tscn 2>&1 | tee /tmp/combat.log
+          grep -q "COMBAT-RESULT: PASS" /tmp/combat.log
+
+      - name: Feel probe gate (issue 387)
+        run: |
+          set -o pipefail
+          timeout 300 godot --headless --path . res://scenes/feel_check.tscn 2>&1 | tee /tmp/feel.log
+          grep -q "FEEL-RESULT: PASS" /tmp/feel.log
+
       - name: Perf budget gate (headless frame-time, issue 167)
         run: |
           set -o pipefail
