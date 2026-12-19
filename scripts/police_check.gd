@@ -40,18 +40,49 @@ func _step(frames: int) -> void:
 
 
 func _run() -> void:
+	# --- 0a. One star: beat constables on foot, no jeeps yet (issue
+	# #390's ladder: foot cops own the first answer).
+	_police.set("heat", 1.0)
+	_police.call("_sync_stars")
+	await _step(90)
+	_check(_police.stars() == 1, "unit heat reads as 1 star")
+	var foot1: int = _police.get("_foot").size()
+	_check(foot1 == 3, "three beat constables at 1 star (got %d)" % foot1)
+	_check(_police.jeep_positions().size() - foot1 == 0,
+			"no jeeps at 1 star — the ladder starts on foot")
+
+	# --- 0b. Line-of-sight escape (issue #390): out of every cop's
+	# sight long enough and the heat drains away.
+	_police.set("heat", 2.0)
+	_police.call("_sync_stars")
+	await _step(30)
+	for i in range(560):
+		_player.position += Vector3(0.0, 0.0, 0.75)
+		await _step(1)
+	_check(_police.stars() < 2, "out-of-sight escape decayed the heat")
+	_police.reset()
+	# Back to the runway — the escape sprint ran ~420 m and left the
+	# player outside the grid, where roadblocks cannot plant ahead.
+	_player.position = Vector3(6.0, 0.0, 30.0)
+	await _step(5)
+
 	# --- 1. Heat 2 -> two jeeps on the hunt.
 	_police.chaos_peds(1)
 	await _step(110)
 	_check(_police.stars() == 2, "ped chaos at 2 stars")
-	_check(_police.jeep_positions().size() == 2, "two jeeps at 2 stars")
+	# Ladder (issue #390): 2 stars = one jeep plus the beat constables.
+	_check(_police.jeep_positions().size()
+			- _police.get("_foot").size() == 1, "one jeep at 2 stars")
 
 	# --- 2. Heat 4 -> four jeeps and a roadblock ahead.
 	_police.chaos_ram()
 	_police.chaos_ram()
 	await _step(110)
 	_check(_police.stars() == 4, "ram chaos at 4 stars")
-	_check(_police.jeep_positions().size() == 4, "four jeeps at 4 stars")
+	_check(_police.jeep_positions().size()
+			- _police.get("_foot").size() == 3, "three jeeps at 4 stars")
+	_police.set("_rb_cd", 0.0)
+	await _step(30)
 	var blocks: Array = _police.roadblock_positions()
 	_check(blocks.size() >= 1, "roadblock planted at 3+ stars")
 
@@ -90,9 +121,24 @@ func _run() -> void:
 	else:
 		_fails.append("second roadblock never planted")
 
+	# --- 4b. Six stars: the swarm (issue #390) — extra jeeps beyond
+	# one-per-star and the beat cops back in the mix.
+	_police.reset()
+	_police.set("heat", 6.0)
+	_police.call("_sync_stars")
+	await _step(140)
+	_check(_police.stars() == 6, "six-star cap")
+	var swarm: int = _police.jeep_positions().size()
+	_check(swarm >= 7, "the swarm rolls extra jeeps at 6 stars (got %d)"
+			% swarm)
+	_check(_police.get("_foot").size() >= 1,
+			"the swarm brings beat constables back")
+
 	# --- 5. The paan-shop bribe: heat gone, network hot.
 	_check(_police.can_bribe(), "bribe available while wanted")
-	_check(_police.bribe_cost() == 480, "bribe price scales with stars (Rs 480 at 4)")
+	_check(_police.bribe_cost() == 120 * _police.stars(),
+			"bribe price scales with stars (Rs %d at %d)"
+			% [_police.bribe_cost(), _police.stars()])
 	_police.bribe()
 	_check(_police.stars() == 0, "bribe wiped the heat")
 	_check(_police.jeep_positions().is_empty(), "bribe stood the jeeps down")

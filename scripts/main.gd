@@ -2935,8 +2935,10 @@ func _on_stars_changed(s: int) -> void:
 		var t := create_tween()
 		t.tween_property(_hud_stars, "scale", Vector2.ONE, 0.35) \
 				.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-		if s >= 3:
+		if s >= 3 and s < 5:
 				_show_toast("3-STAR HEAT  ·  roadblocks going up — watch the road ahead")
+		elif s >= 5:
+				_show_toast("%d-STAR HEAT  ·  the swarm is out — every jeep in the district" % s)
 	_last_stars = s
 
 
