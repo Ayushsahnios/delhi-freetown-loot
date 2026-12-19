@@ -44,6 +44,11 @@ var grip := 1.0
 ## Speed bumps crossed (issue #69) feed a scripted suspension jolt:
 ## the city is kinematic, so the physical effect lives here.
 signal bump_hit(strength: float)
+## Issue #389 damage loop: the machine wears out — smoke below 40 HP,
+## fire below 15, and at zero it goes up with a bang (nobody is hurt:
+## the blast knocks the crowd down, they get up and flee).
+signal exploded
+signal screeched(strength: float)
 
 var _bumps: Array = []
 var _jolt := 0.0
@@ -54,6 +59,12 @@ var _prev_pos := Vector3.INF  # INF = skip the crossing test on first frame
 ## spam it. The taxi reads snapshots of this to grade rides.
 var _crashes := 0
 var _crash_cool := 0.0
+## Damage loop (issue #389).
+var hp := 100.0
+var disabled := false
+var _smoke_t := 0.0
+var _fire_light: OmniLight3D = null
+var _fire_t := 0.0
 
 var _spec: Dictionary = KINDS["auto"]
 var _wheels: Array[MeshInstance3D] = []
@@ -269,6 +280,74 @@ func crash_count() -> int:
 	return _crashes
 
 
+func damage(amount: float) -> void:
+	## Issue #389: bodywork wears. Every hit feeds the smoke->fire->bang
+	## ladder; nothing hurts people — the blast knocks the crowd down.
+	if disabled or amount <= 0.0:
+		return
+	hp = maxf(hp - amount, 0.0)
+	if hp <= 0.0:
+		_explode()
+	elif hp < 15.0 and _fire_light == null:
+		_fire_light = OmniLight3D.new()
+		_fire_light.light_color = Color(1.0, 0.45, 0.15)
+		_fire_light.omni_range = 4.0
+		_fire_light.light_energy = 1.4
+		_fire_light.position = Vehicles.EXHAUST_POS.get(kind,
+				Vector3(0.0, 0.6, 0.8))
+		add_child(_fire_light)
+
+
+func health() -> float:
+	return hp
+
+
+func smoking() -> bool:
+	return not disabled and hp < 40.0
+
+
+func burning() -> bool:
+	return not disabled and hp < 15.0
+
+
+func _explode() -> void:
+	## Zero HP: the machine dies — charred paint, dead engine, the
+	## driver thrown clear (main.gd ejects and prices the blast), the
+	## crowd knocked flat by the pressure wave (they get up and run).
+	disabled = true
+	hp = 0.0
+	if _fire_light != null:
+		_fire_light.light_energy = 5.0
+		_fire_light.omni_range = 12.0
+		_fire_light.light_color = Color(1.0, 0.6, 0.2)
+	# Char the body: paint to soot, spec flat.
+	_burn_paint()
+	exploded.emit()
+
+
+func _burn_paint() -> void:
+	for n in _visual_children():
+		var mi := n as MeshInstance3D
+		if mi == null or mi.material_override == null:
+			continue
+		var mat: StandardMaterial3D = mi.material_override
+		if mat is StandardMaterial3D:
+			mat.albedo_color = Color(0.08, 0.07, 0.07)
+			mat.roughness = 0.95
+
+
+func _visual_children() -> Array:
+	var out: Array = []
+	for c in get_children():
+		if c is MeshInstance3D:
+			out.append(c)
+		elif c is Node3D:
+			for cc in c.get_children():
+				if cc is MeshInstance3D:
+					out.append(cc)
+	return out
+
+
 func tyre_burst(duration := 7.0) -> void:
 	## Spike-strip puncture (issue #188): top speed and pickup collapse
 	## until the spare set goes on. Refreshes the timer if re-spiked.
@@ -281,6 +360,15 @@ func tyre_burst_active() -> bool:
 
 func drive(delta: float) -> void:
 	## Called by Main while this vehicle is the active one.
+	if disabled:
+		## Wrecked (issue #389): no drive, no engine — a dead lump on the
+		## road the player has to leave.
+		velocity = Vector3.ZERO
+		_speed = 0.0
+		_telem_accel = 0.0
+		_telem_braking = true
+		move_and_slide()
+		return
 	var accel := 0.0
 	var steer := 0.0
 	if Input.is_action_pressed("move_forward"):
@@ -306,6 +394,11 @@ func drive(delta: float) -> void:
 	_telem_accel = accel
 	_telem_steer = steer
 	_telem_braking = braking
+	# Tyre screech (issue #389): hard lock at real speed — the cornering
+	# squeal the brake voice already knows, now with its own trigger.
+	var ratio_now := clampf(absf(_speed) / float(_spec["max_speed"]), 0.0, 1.0)
+	if absf(steer) > 0.85 and ratio_now > 0.55:
+		screeched.emit(0.5 + 0.5 * ratio_now)
 	if braking:
 		_speed += accel * accel_rate * BRAKE_FACTOR * delta
 	elif not is_zero_approx(accel):
@@ -334,6 +427,10 @@ func drive(delta: float) -> void:
 	elif get_slide_collision_count() > 0 and absf(_speed) > 6.0:
 		_crashes += 1
 		_crash_cool = 0.9
+		# Damage (issue #389): a real knock at speed costs bodywork —
+		# heavier classes shrug more of it off.
+		var mass := clampf(float(_spec["accel"]) / 16.0, 0.45, 1.15)
+		damage(6.0 + absf(_speed) * 0.9 * mass)
 
 	# Speed bumps (issue #69): kinematic crossing test, then the
 	# suspension settles — body dips and noses down as the jolt decays.
@@ -376,6 +473,22 @@ func drive(delta: float) -> void:
 					0.12 if kind == "scooter" else 0.22)
 	else:
 		_puff_t = 0.6  # first puff after a stop comes quickly
+	# Damage smoke (issue #389): below 40 HP the pipe bleeds dark puffs
+	# even at speed — a car in trouble reads from a block away. The
+	# fire light flickers below 15.
+	if smoking():
+		_smoke_t += delta
+		var rate := 0.34 if hp < 25.0 else 0.6
+		if _smoke_t >= rate:
+			_smoke_t = 0.0
+			var off2: Vector3 = Vehicles.EXHAUST_POS.get(kind,
+					Vector3(0.0, 0.5, 0.8))
+			_exhaust.spawn(global_transform * off2,
+					Vector3(0.15, 0.9, 0.0) + global_transform.basis.z * 0.5,
+					0.34, 1.4)
+	if _fire_light != null and not disabled:
+		_fire_t += delta
+		_fire_light.light_energy = 1.1 + 0.7 * absf(sin(_fire_t * 9.0))
 
 
 func _add_wheel(spec: Dictionary) -> void:

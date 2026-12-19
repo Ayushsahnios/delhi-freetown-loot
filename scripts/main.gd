@@ -2340,6 +2340,51 @@ func _on_bump_hit(strength: float) -> void:
 	_audio.thunk(strength)
 
 
+func _enter_auto(ride: CharacterBody3D) -> void:
+	## Issue #389: one enter path for parked and jacked rides — includes
+	## the damage-loop hookup (smoke/fire/screech/explosion wiring).
+	current_auto = ride
+	current_auto.driver_inside = true
+	player.visible = false
+	_audio.door_chime()
+	_audio.engine_start(current_auto.kind)
+	if current_auto.has_signal("exploded") \
+			and not current_auto.exploded.is_connected(_on_auto_exploded):
+		current_auto.exploded.connect(_on_auto_exploded)
+	if current_auto.has_signal("screeched") \
+			and not current_auto.screeched.is_connected(_on_auto_screeched):
+		current_auto.screeched.connect(_on_auto_screeched)
+	_radio_on()
+
+
+func _on_auto_exploded() -> void:
+	## The driven machine hit zero (issue #389): blast — the crowd is
+	## knocked flat (they get up and flee, nobody is hurt), the legend
+	## is thrown clear and priced, the ride is a charred lump.
+	if current_auto == null:
+		return
+	var pos: Vector3 = current_auto.global_position
+	var ride: CharacterBody3D = current_auto
+	current_auto = null
+	player.global_position = pos + Vector3(2.6, 0.5, 2.6)
+	player.visible = true
+	player.velocity = Vector3.ZERO
+	_audio.engine_stop()
+	_audio.thunder()
+	_audio.gunshot("smg")
+	_health.damage(28.0)
+	if _peds != null:
+		_peds.knockdown_at(pos, 8.0)
+	_show_toast("THE RIDE WENT UP · thrown clear — find another")
+
+
+func _on_auto_screeched(strength: float) -> void:
+	## Cornering squeal (issue #389): routed through the brake-squeal
+	## voice with the corner's own level.
+	if _audio != null and _audio.has_method("corner_squeal"):
+		_audio.corner_squeal(strength)
+
+
 func _toggle_vehicle() -> void:
 	if _metro_riding:
 		if _metro.dwelling_idx() < 0:
@@ -2365,13 +2410,33 @@ func _toggle_vehicle() -> void:
 			best_d = d
 			best = a
 	if best != null:
-		current_auto = best
-		current_auto.driver_inside = true
-		player.visible = false
-		_audio.door_chime()
-		_audio.engine_start(current_auto.kind)
-		_radio_on()
+		_enter_auto(best)
 		return
+	# Carjack (issue #389): no parked ride in reach — the running traffic
+	# is. The nearest vehicle converts from the instanced fleet into a
+	# real body, the driver bails (knocked flat, they get up and flee),
+	# and the heat ticks a full star.
+	if _traffic != null and _traffic.has_method("carjack_nearest"):
+		var jack: Dictionary = _traffic.carjack_nearest(
+				player.global_position, 6.5)
+		if not jack.is_empty():
+			_traffic.take_vehicle(int(jack["id"]))
+			var ride := AutoScript.new()
+			ride.setup(Vector3(float(jack["pos"].x), 1.0,
+					float(jack["pos"].z)), float(jack["heading"]),
+					String(jack["kind"]))
+			add_child(ride)
+			ride.set_speed_bumps(_speed_bumps)
+			ride.bump_hit.connect(_on_bump_hit)
+			_autos.append(ride)
+			if _peds != null:
+				_peds.knockdown_at(ride.global_position, 2.2)
+			if _police != null and _police.has_method("_raise"):
+				_police._raise(1.0)
+			_show_toast("CARJACKED · %s — driver bailed · heat up"
+					% String(jack["kind"]).to_upper())
+			_enter_auto(ride)
+			return
 	# Metro platform (issue #218): board at the lit door strip, ride the
 	# lift between street and platform, then fall back to jacking traffic.
 	if _metro != null:
