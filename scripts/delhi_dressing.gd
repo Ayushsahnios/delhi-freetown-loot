@@ -52,7 +52,8 @@ const PRODUCE := [
 ]
 const TERRACOTTA := Color(0.72, 0.38, 0.22)
 const TERRACOTTA_DK := Color(0.58, 0.30, 0.18)
-const LEAF := Color(0.16, 0.42, 0.14)
+## Issue #392: dusty olive — matches the muted street canopy.
+const LEAF := Color(0.21, 0.33, 0.15)
 const TRUNK := Color(0.30, 0.20, 0.12)
 const SOIL := Color(0.24, 0.17, 0.10)
 const BIN_GREEN := Color(0.20, 0.42, 0.30)

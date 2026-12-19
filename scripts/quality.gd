@@ -22,7 +22,9 @@ const MODES := ["auto", "high", "low"]
 
 const LOW_LOD_SCALE := 0.55   ## LOW keeps 55 % of every draw-distance tier
 const LOW_CROWD_SCALE := 0.60  ## LOW crowd cap: ~60 % of the street bodies
-const HIGH_SHADOW_MAX := 120.0
+## Issue #392: 160 — the raking sun throws long shadows that need the
+## room; the LOW preset stays tight for weak GPUs.
+const HIGH_SHADOW_MAX := 160.0
 const LOW_SHADOW_MAX := 55.0
 
 ## Auto-FPS fallback thresholds: after WARMUP_S of play, FPS_FLOOR must
