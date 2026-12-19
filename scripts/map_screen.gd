@@ -9,6 +9,10 @@ extends Control
 
 signal waypoint_chosen(world_pos: Vector3)
 signal waypoint_cleared
+## Issue #399: the host hides the HUD minimap while the full map owns
+## the corner (audit U3: double-draw).
+signal map_opened
+signal map_closed
 
 const MARGIN := 24.0
 const TITLE_BAND := 44.0
@@ -68,14 +72,24 @@ func open(pos: Vector3, heading: float, target: Vector3,
 	_t = 0.0
 	visible = true
 	get_tree().paused = true
+	map_opened.emit()
+	# Issue #399: ease in (0.16 s) instead of popping.
+	modulate.a = 0.0
+	var tw := create_tween()
+	tw.tween_property(self, "modulate:a", 1.0, 0.16)
 	queue_redraw()
 
 
 func close() -> void:
 	if not visible:
 		return
-	visible = false
+	var tw := create_tween()
+	tw.tween_property(self, "modulate:a", 0.0, 0.12)
+	tw.tween_callback(func() -> void:
+		visible = false
+		modulate.a = 1.0)
 	get_tree().paused = false
+	map_closed.emit()
 
 
 func _process(delta: float) -> void:
@@ -145,23 +159,12 @@ func _draw() -> void:
 	draw_string(ThemeDB.fallback_font,
 			Vector2(_origin.x + _side - 34.0, _origin.y + 20.0), "N",
 			HORIZONTAL_ALIGNMENT_CENTER, -1.0, 15, INK)
-	draw_line(Vector2(_origin.x + 10.0, _origin.y + _side - 12.0),
+	draw_line(Vector2(_origin.x + 10.0, _origin.y + _side - 26.0),
 			Vector2(_origin.x + 10.0 + 100.0 * _scale,
-					_origin.y + _side - 12.0), INK, 2.0, true)
+					_origin.y + _side - 26.0), INK, 2.0, true)
 	draw_string(ThemeDB.fallback_font,
-			Vector2(_origin.x + 10.0, _origin.y + _side - 18.0), "100 m",
+			Vector2(_origin.x + 10.0, _origin.y + _side - 32.0), "100 m",
 			HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, INK)
-	for i in range(_landmarks.size()):
-		var lm: Dictionary = _landmarks[i]
-		var pt := _to_map(lm["center"])
-		var col: Color = LM_COLORS[i % LM_COLORS.size()]
-		draw_circle(pt, 7.0, col)
-		draw_arc(pt, 8.5, 0.0, TAU, 16, Color(0.0, 0.0, 0.0, 0.6), 1.5, true)
-		draw_string(ThemeDB.fallback_font, pt + Vector2(-2.5, 3.5),
-				_initials(String(lm["name"])), HORIZONTAL_ALIGNMENT_CENTER,
-				-1.0, 10, Color(0.05, 0.05, 0.08))
-		draw_string(ThemeDB.fallback_font, pt + Vector2(-40.0, 20.0),
-				String(lm["name"]), HORIZONTAL_ALIGNMENT_CENTER, 80.0, 11, INK)
 	if _target.is_finite():
 		var t := _to_map(_target)
 		var pulse := 6.5 + sin(_t * 5.0) * 2.0
@@ -182,6 +185,22 @@ func _draw() -> void:
 		draw_string(ThemeDB.fallback_font, p + Vector2(-40.0, 24.0),
 				"WAYPOINT", HORIZONTAL_ALIGNMENT_CENTER, 80.0, 11,
 				WAYPOINT_COLOR)
+	for i in range(_landmarks.size()):
+		var lm: Dictionary = _landmarks[i]
+		var pt := _to_map(lm["center"])
+		var col: Color = LM_COLORS[i % LM_COLORS.size()]
+		draw_circle(pt, 7.0, col)
+		draw_arc(pt, 8.5, 0.0, TAU, 16, Color(0.0, 0.0, 0.0, 0.6), 1.5, true)
+		draw_string(ThemeDB.fallback_font, pt + Vector2(-2.5, 3.5),
+				_initials(String(lm["name"])), HORIZONTAL_ALIGNMENT_CENTER,
+				-1.0, 10, Color(0.05, 0.05, 0.08))
+		# Issue #399 (audit U9): staggered rows + wider boxes so
+		# neighbouring labels stop overprinting ("Purani Dilli" vs
+		# "Chandni Chowk") and long names stop truncating.
+		var ly := 20.0 if i % 2 == 0 else 34.0
+		var lx := clampf(pt.x, _origin.x + 60.0, _origin.x + _side - 60.0)
+		draw_string(ThemeDB.fallback_font, Vector2(lx - 56.0, pt.y + ly),
+				String(lm["name"]), HORIZONTAL_ALIGNMENT_CENTER, 112.0, 11, INK)
 	# Player triangle: north-up map, so the arrow turns with the heading.
 	var pp := _to_map(_pos)
 	var rot := -_heading
@@ -192,6 +211,10 @@ func _draw() -> void:
 			PLAYER_FILL)
 	draw_polyline(PackedVector2Array([tip, right, left, tip]), PLAYER_EDGE,
 			1.5, true)
+	# Issue #399 (audit U9): the title rides a paper plate so the world
+	# (and its START HERE beacon text) can't print through it.
+	draw_rect(Rect2(Vector2(_origin.x, 10.0),
+			Vector2(_side, 30.0)), PAPER)
 	draw_string(ThemeDB.fallback_font, Vector2(0.0, 30.0),
 			"DELHI — CITY MAP", HORIZONTAL_ALIGNMENT_CENTER, size.x, 22, INK)
 	draw_string(ThemeDB.fallback_font, Vector2(0.0, size.y - 10.0),

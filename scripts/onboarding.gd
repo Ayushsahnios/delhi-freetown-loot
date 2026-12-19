@@ -29,7 +29,11 @@ var _panel: PanelContainer = null
 var _rows := {}
 
 
-func setup(save: Dictionary, beacon_pos: Vector3, audio) -> void:
+var _hold_for_controls := false
+
+func setup(save: Dictionary, beacon_pos: Vector3, audio,
+		hold_for_controls := false) -> void:
+	_hold_for_controls = hold_for_controls
 	## Empty save = brand-new game: the card's one and only audience. A
 	## save carrying the "onboarding" key resumes its checklist; a save
 	## with no key predates the feature and stays dark either way.
@@ -59,6 +63,12 @@ func setup(save: Dictionary, beacon_pos: Vector3, audio) -> void:
 	if _active:
 		_build_card()
 		_refresh()
+		if _hold_for_controls:
+			# Issue #399 (audit U2): on a fresh boot the first-day
+			# controls card owns the moment — the checklist stays dark
+			# until main dismisses it, instead of overlapping it.
+			if _panel != null and is_instance_valid(_panel):
+				_panel.visible = false
 
 
 func tick_beacon(pos: Vector3) -> void:
@@ -113,6 +123,16 @@ func _complete(id: String) -> void:
 			tw.tween_callback(card.queue_free)
 		all_clear.emit()
 
+
+func reveal() -> void:
+	## Issue #399: called by main once the first-day controls card is
+	## dismissed — the checklist takes its place instead of fighting it.
+	if not _active or _panel == null or not is_instance_valid(_panel):
+		return
+	_panel.visible = true
+	_panel.modulate.a = 0.0
+	var tw := create_tween()
+	tw.tween_property(_panel, "modulate:a", 1.0, 0.2)
 
 func _dismiss() -> void:
 	## HIDE retires the card too — the choice rides the next save.

@@ -77,7 +77,9 @@ func _build() -> void:
 	add_child(_root)
 
 	_dim = ColorRect.new()
-	_dim.color = Color(0.0, 0.0, 0.0, 0.74)
+	# Issue #399 (audit U11): 0.82 — the HUD rails and minimap were
+	# still legible through the card moment at 0.74.
+	_dim.color = Color(0.0, 0.0, 0.0, 0.82)
 	_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_dim)
@@ -117,7 +119,10 @@ func _build() -> void:
 
 	_sub = Label.new()
 	_sub.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_sub.offset_top = 96.0
+	# Issue #399 (audit U11): 210 keeps the sub-line clear of the 118 pt
+	# title's band — at 96 it rendered INSIDE the glyphs ("Caught at…"
+	# was occluded by the PAKDE GAYE descenders in every capture).
+	_sub.offset_top = 210.0
 	_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_sub.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_sub.add_theme_font_size_override("font_size", CARD_SUB_PT)

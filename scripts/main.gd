@@ -1649,6 +1649,14 @@ func _build_hud() -> void:
 	_map_screen.setup(WORLD, PITCH, ROAD, GRID + 1, _landmarks)
 	_map_screen.waypoint_chosen.connect(_on_waypoint_chosen)
 	_map_screen.waypoint_cleared.connect(_on_waypoint_cleared)
+	# Issue #399 (audit U3): the full map owns the corner — the minimap
+	# stands down while it is open instead of double-drawing.
+	_map_screen.map_opened.connect(func() -> void:
+		if _minimap != null:
+			_minimap.visible = false)
+	_map_screen.map_closed.connect(func() -> void:
+		if _minimap != null and _playing:
+			_minimap.visible = true)
 	layer.add_child(_map_screen)
 
 
@@ -1696,16 +1704,15 @@ func _build_select_ui() -> void:
 	stamp.modulate = Color(1.0, 1.0, 1.0, 0.55)
 	stamp.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(stamp)
-	var portraits := HBoxContainer.new()
-	portraits.alignment = BoxContainer.ALIGNMENT_CENTER
-	portraits.add_theme_constant_override("separation", 16)
-	box.add_child(portraits)
-	# Worn outfits read straight off the save, so CONTINUE portraits
-	# show each legend as they were last dressed (issue #223).
+	# Issue #399 (audit U10): one column per legend — portrait card with
+	# its start button directly under it. The old layout stacked three
+	# unlabeled portraits above three full-width buttons that had been
+	# stretched to the hint wall's width by the VBox fill, so nothing
+	# associated card N with button N and every button read as a
+	# 1 140 px loading bar.
 	var saved := SaveGame.read()
 	_wardrobe.restore(saved.get("wardrobe", {}))
-	for def in Game.CHARACTERS:
-		portraits.add_child(_portrait_card(def))
+	var first_btn: Button = null
 
 	if not saved.is_empty():
 		var cont_def := _character_by_id(String(saved.get("character", "")))
@@ -1716,32 +1723,118 @@ func _build_select_ui() -> void:
 			var cont := Button.new()
 			cont.text = "CONTINUE  ·  %s\nRs %d  ·  %d missions run" % [
 					String(cont_def["name"]), int(saved.get("cash", 0)), runs]
-			cont.custom_minimum_size = Vector2(460, 0)
+			cont.custom_minimum_size = Vector2(480, 0)
+			cont.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			# Audit U10: the save-protecting action gets the gold accent —
+			# it must not read as just another legend row.
+			_menu_button_style(cont, Color(1.0, 0.85, 0.2))
 			cont.pressed.connect(_start_game.bind(cont_def, saved))
 			box.add_child(cont)
+			first_btn = cont
 			var fresh := Label.new()
-			fresh.text = "— or start fresh below —"
+			fresh.text = "— or pick a legend below —"
 			fresh.add_theme_font_size_override("font_size", 12)
+			fresh.modulate = Color(1.0, 1.0, 1.0, 0.6)
 			fresh.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			box.add_child(fresh)
 
+	var legends := HBoxContainer.new()
+	legends.alignment = BoxContainer.ALIGNMENT_CENTER
+	legends.add_theme_constant_override("separation", 22)
+	box.add_child(legends)
+	# One fixed column width: name-length differences must not leak
+	# into the card sizes (pass-2 lesson — the longest name widened its
+	# whole column, so the #152 distinctness gate saw three different
+	# card sizes).
+	const COL_W := 220.0
 	for def in Game.CHARACTERS:
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override("separation", 6)
+		col.custom_minimum_size = Vector2(COL_W, 0)
+		legends.add_child(col)
+		col.add_child(_portrait_card(def))
+		# Issue #399 pass 2: Button text cannot wrap, so the role line
+		# was stretching every plate to ~345 px. The button carries the
+		# name (the actual pick), the role reads as a wrapped caption
+		# under it — and both stay at the portrait's width.
 		var btn := Button.new()
-		btn.text = "%s\n%s" % [def["name"], def["role"]]
-		btn.custom_minimum_size = Vector2(460, 0)
+		btn.text = String(def["name"])
+		btn.add_theme_font_size_override("font_size", 14)
+		btn.custom_minimum_size = Vector2(COL_W, 0)
+		btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		_menu_button_style(btn)
 		btn.pressed.connect(_start_game.bind(def))
-		box.add_child(btn)
+		col.add_child(btn)
+		var role := Label.new()
+		role.text = String(def["role"])
+		role.add_theme_font_size_override("font_size", 12)
+		role.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		role.custom_minimum_size = Vector2(COL_W, 0)
+		role.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		role.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		role.modulate = Color(1.0, 1.0, 1.0, 0.8)
+		col.add_child(role)
+		if first_btn == null:
+			first_btn = btn
 
+	# Audit U10: the controls hint is two wrapped lines inside the
+	# content column (the old single-line wall set the whole VBox's
+	# width and never wrapped); debug binds (X/C) are gone — they are
+	# developer keys, not title-screen copy.
 	var hint := Label.new()
-	hint.text = "WASD move · Shift run · E vehicle/metro · F mission · H horn · V bat swing · N radio · Q/R street food · T/Y tailor outfits · Tab switch character · M map · F9 save · X debug hurt · C debug drop · Esc pause\nGamepad · stick move · A interact · B horn · R3 bat · X radio · Y switch · RB sprint · LB map · D-pad food · D-pad L/R tailor · Select pause · Start save · touch pad UI on touchscreens"
+	hint.text = "WASD move · Shift run · E vehicle/metro · F mission · H horn · V bat swing · N radio · Q/R street food · T/Y tailor outfits · Tab switch character · M map · F9 save · Esc pause"
 	hint.add_theme_font_size_override("font_size", 12)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.custom_minimum_size = Vector2(560, 0)
+	hint.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.modulate = Color(1.0, 1.0, 1.0, 0.75)
 	box.add_child(hint)
+	var pad_hint := Label.new()
+	pad_hint.text = "Gamepad · stick move · A interact · B horn · R3 bat · X radio · Y switch · RB sprint · LB map · D-pad food · D-pad L/R tailor · Select pause · Start save · touch pad UI on touchscreens"
+	pad_hint.add_theme_font_size_override("font_size", 12)
+	pad_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pad_hint.custom_minimum_size = Vector2(560, 0)
+	pad_hint.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	pad_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pad_hint.modulate = Color(1.0, 1.0, 1.0, 0.75)
+	box.add_child(pad_hint)
 	var credits_btn := Button.new()
 	credits_btn.text = "CREDITS"
 	credits_btn.custom_minimum_size = Vector2(220, 0)
+	credits_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_menu_button_style(credits_btn)
 	credits_btn.pressed.connect(_open_credits)
 	box.add_child(credits_btn)
+	# Keyboard/gamepad focus lands on the highest-priority action (audit
+	# #399: visible focus + no mouse requirement to start).
+	if first_btn != null:
+		first_btn.call_deferred("grab_focus")
+
+
+func _menu_button_style(btn: Button, accent := Color(0.35, 0.45, 0.75)) -> void:
+	## Issue #399: one button treatment for every menu surface — flat
+	## dark fill, hover lift, and a REAL focused state (fill change +
+	## accent border, not the default hairline outline).
+	var base := StyleBoxFlat.new()
+	base.bg_color = Color(0.10, 0.10, 0.16, 0.92)
+	base.set_corner_radius_all(4)
+	base.content_margin_left = 10.0
+	base.content_margin_right = 10.0
+	base.content_margin_top = 6.0
+	base.content_margin_bottom = 6.0
+	var hover := base.duplicate()
+	hover.bg_color = Color(0.16, 0.16, 0.24, 0.95)
+	var focus := base.duplicate()
+	focus.bg_color = Color(0.14, 0.14, 0.22, 0.97)
+	focus.border_color = accent
+	focus.set_border_width_all(2)
+	var press := base.duplicate()
+	press.bg_color = Color(0.07, 0.07, 0.12, 0.97)
+	btn.add_theme_stylebox_override("normal", base)
+	btn.add_theme_stylebox_override("hover", hover)
+	btn.add_theme_stylebox_override("focus", focus)
+	btn.add_theme_stylebox_override("pressed", press)
 
 
 func _portrait_card(def: Dictionary) -> Control:
@@ -1750,9 +1843,12 @@ func _portrait_card(def: Dictionary) -> Control:
 	## each legend's outfit colors show at a glance before picking.
 	var svc := SubViewportContainer.new()
 	svc.stretch = true
-	svc.custom_minimum_size = Vector2(128, 168)
+	# Issue #399: 220x230 — column-width and tall enough to keep the
+	# legends' feet on the card (the 128x168 crop amputated them, and
+	# the camera rig already frames for a taller view).
+	svc.custom_minimum_size = Vector2(220, 230)
 	var vp := SubViewport.new()
-	vp.size = Vector2i(128, 168)
+	vp.size = Vector2i(220, 230)
 	# Issue 152: each portrait needs its OWN 3D world. A SubViewport
 	# otherwise shares the root world, so all three legend models stack
 	# into one scenario and the identical portrait cameras render the
@@ -1948,7 +2044,11 @@ func _start_game(def: Dictionary, save: Dictionary = {}) -> void:
 	_garage_pad.setup(player, _missions, _garage,
 			Callable(self, "_garage_rollout"), Callable(self, "_riding_vehicle"),
 			Callable(self, "_autosave_silent"), _prompt_bus)
-	_garage_pad.place(Vector3(ROAD / 2.0 + 5.5, 0.0, 2.0 * PITCH - BLOCK + 2.0))
+	# Issue #399 (audit U15): +12 m up the kerb — the pad used to sit
+	# ~4 m from the spawn point, so every fresh boot opened with the
+	# garage browse prompt on screen.
+	_garage_pad.place(Vector3(ROAD / 2.0 + 5.5, 0.0,
+			2.0 * PITCH - BLOCK + 14.0))
 
 	_playing = true
 	# AUTO preset arms the FPS watcher once play starts (issue 270); a
@@ -1962,7 +2062,8 @@ func _start_game(def: Dictionary, save: Dictionary = {}) -> void:
 	# (and resumed fresh saves) are its one and only audience.
 	_onboarding = OnboardingScript.new()
 	add_child(_onboarding)
-	_onboarding.setup(save, _missions.intro_giver_pos(), _audio)
+	_onboarding.setup(save, _missions.intro_giver_pos(), _audio,
+			save.is_empty())
 	_onboarding.all_clear.connect(func(): _show_toast("CHECKLIST CLEAR — THE STREETS ARE YOURS"))
 	if not save.is_empty():
 		_apply_save(save)
@@ -2017,6 +2118,11 @@ func _dismiss_controls_card() -> void:
 	if _controls_card != null and is_instance_valid(_controls_card):
 		_controls_card.queue_free()
 	_controls_card = null
+	# Issue #399 (audit U2): the checklist card now takes the baton —
+	# fresh boots read one card at a time instead of two overlapping.
+	if _onboarding != null and is_instance_valid(_onboarding) \
+			and _onboarding.has_method("reveal"):
+		_onboarding.reveal()
 
 
 func _unhandled_input(event: InputEvent) -> void:
