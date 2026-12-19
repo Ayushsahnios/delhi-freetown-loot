@@ -64,6 +64,36 @@ extends Node
 ##                 title tween + bar breathing play out before the
 ##                 capture, saving the full-screen README/IG card shot
 
+##   --no-onboard  retire the #271 first-5-minutes checklist card
+##                 before settling (pairs with --no-card for a clean
+##                 HUD-only capture)
+##   --heat N      raise police heat N stars before settling (refs
+##                 #397: wanted stars + the paan-shop bribe prompt only
+##                 ever render while carrying heat)
+##   --garage      park the player on the kaali-peeli showroom kerb
+##                 before settling so its browse prompt shows (refs
+##                 #397 garage prompt audit)
+##   --food        park the player at the first chai stall before
+##                 settling so the street-food prompt shows (refs #397
+##                 shop prompt audit)
+##   --paan        park the player at a paan counter (pairs with
+##                 --heat) so the bribe prompt shows (refs #397)
+##   --pause       open the pause menu after settling and capture it
+##                 (add --settings to pre-expand the SETTINGS box)
+##   --map         swing the full-screen city map open after settling
+##                 with a mission target + waypoint pin so the whole
+##                 legend renders (refs #397)
+##   --toast TEXT  fire a HUD toast after settling and capture it
+##                 mid-life (refs #397 toast audit)
+##   --ledger      slam the midnight DAY'S BOOKS card in after settling
+##                 (refs #397 ledger audit)
+##   --stats       open the session stats page over the pause menu
+##                 (refs #397 stats audit)
+##   --credits     open the scrolling credits over the pause menu
+##                 (refs #397 credits audit)
+##   --touch       force the touch pad layer visible even on the
+##                 capture rig's non-touch screen (refs #397 touch UI
+##                 audit — set_active() hides it without a touchscreen)
 const MAIN_SCENE := preload("res://scenes/main.tscn")
 
 func _ready() -> void:
@@ -95,6 +125,19 @@ func _ready() -> void:
 	var title := false
 	var cardmode := ""
 	var closeup := false
+	var no_onboard := false
+	var heat := 0.0
+	var garage := false
+	var food := false
+	var paan := false
+	var pause_open := false
+	var settings_open := false
+	var map_open := false
+	var toast_text := ""
+	var ledger := false
+	var stats := false
+	var credits := false
+	var touch := false
 	var args := OS.get_cmdline_user_args()
 	for i in range(args.size()):
 		var a: String = args[i]
@@ -128,6 +171,32 @@ func _ready() -> void:
 			cardmode = String(args[i + 1])
 		elif a == "--closeup":
 			closeup = true
+		elif a == "--no-onboard":
+			no_onboard = true
+		elif a == "--heat" and i + 1 < args.size():
+			heat = clampf(float(args[i + 1]), 0.0, 5.0)
+		elif a == "--garage":
+			garage = true
+		elif a == "--food":
+			food = true
+		elif a == "--paan":
+			paan = true
+		elif a == "--pause":
+			pause_open = true
+		elif a == "--settings":
+			settings_open = true
+		elif a == "--map":
+			map_open = true
+		elif a == "--toast" and i + 1 < args.size():
+			toast_text = String(args[i + 1])
+		elif a == "--ledger":
+			ledger = true
+		elif a == "--stats":
+			stats = true
+		elif a == "--credits":
+			credits = true
+		elif a == "--touch":
+			touch = true
 		elif a == "--tp" and i + 1 < args.size():
 			var bits := String(args[i + 1]).split(",")
 			if bits.size() == 2:
@@ -150,6 +219,12 @@ func _ready() -> void:
 		main._start_game(Game.CHARACTERS[0])
 		if not card and main.has_method("_dismiss_controls_card"):
 			main._dismiss_controls_card()
+	# Refs #397: retire the checklist too when a capture wants the HUD
+	# alone — the card parks its panel right over the HP/stamina rails.
+	if no_onboard:
+		var ob: Node = main.get("_onboarding")
+		if ob != null and ob.has_method("_dismiss"):
+			ob._dismiss()
 
 	if day >= 0.0 and "day_t" in main:
 		main.day_t = day
@@ -205,6 +280,30 @@ func _ready() -> void:
 			p.look_at(Vector3(look.x, p.global_position.y, look.y),
 					Vector3.UP)
 
+	# Refs #397 UI audit parking spots: stand the player where each
+	# prompt-carrying system can see them, before the settle window.
+	var plr: Node3D = main.get("player")
+	if garage and main.get("_garage_pad") != null and plr != null:
+		var pad: Node3D = main.get("_garage_pad")
+		plr.position = Vector3(pad.global_position.x + 2.0,
+				plr.position.y, pad.global_position.z + 2.0)
+	if food and main.get("_food") != null and plr != null:
+		var fd: Node = main.get("_food")
+		if fd.has_method("stall_positions") \
+					and not fd.stall_positions().is_empty():
+			var stall: Vector3 = fd.stall_positions()[0]
+			plr.position = Vector3(stall.x + 1.5, plr.position.y,
+					stall.z + 1.5)
+	if paan and plr != null \
+				and not (main.get("_paan_shops") as Array).is_empty():
+		var counter: Vector3 = main.get("_paan_shops")[0]
+		plr.position = Vector3(counter.x + 1.5, plr.position.y,
+				counter.z + 1.5)
+	if heat > 0.0 and main.get("_police") != null:
+		var pol: Node = main.get("_police")
+		if pol.has_method("_raise"):
+			pol._raise(heat)
+
 	if metro and main.has_method("_capture_board_metro"):
 		main._capture_board_metro()
 
@@ -220,6 +319,87 @@ func _ready() -> void:
 	for i in range(frames):
 		await get_tree().process_frame
 
+	# Refs #397 UI audit screens: swing each overlay in after the world
+	# has settled, let its own tweens/rolls play out, and keep the
+	# capture frame inside that state. Exactly one screen per run — the
+	# capture matrix scripts one screen per invocation.
+	var screen_shot := ""
+	if toast_text != "" and main.has_method("_show_toast"):
+		main._show_toast(toast_text)
+		# The toast's fade is TIME-based (1.4 s hold + 0.5 s fade); under
+		# software GL a 30-frame wait is ~50 wall-seconds, so the toast
+		# dies long before the capture frame. Kill the tween and pin the
+		# label at full alpha so the capture audits the real styling.
+		var tt: Tween = main.get("_toast_tween")
+		if tt != null and tt.is_valid():
+			tt.kill()
+		var tl: Label = main.get("_toast")
+		if tl != null:
+			tl.visible = true
+			tl.modulate.a = 1.0
+		for i in range(10):
+			await get_tree().process_frame
+		screen_shot = "toast"
+	if ledger and main.has_method("_show_ledger_card"):
+		main._show_ledger_card({"sources": {"missions": 240,
+				"fares": 85, "finds": 20}, "rent": 40, "shortfall": 0})
+		# Same time-tween trap as the toast: the ledger fades itself out
+		# after 6 wall-seconds — pin it up for the capture.
+		var lt: Tween = main.get("_ledger_tween")
+		if lt != null and lt.is_valid():
+			lt.kill()
+		var lc: Control = main.get("_ledger_card")
+		if lc != null:
+			lc.visible = true
+			lc.modulate.a = 1.0
+		for i in range(10):
+			await get_tree().process_frame
+		screen_shot = "ledger"
+	var pz: CanvasLayer = main.get("_pause")
+	if (pause_open or stats or credits) and pz != null \
+				and pz.has_method("_open"):
+		pz._open()
+		if settings_open and pz.has_method("_toggle_settings"):
+			pz._toggle_settings()
+		for i in range(40):
+			await get_tree().process_frame
+		screen_shot = "pause"
+	if stats and main.has_method("_open_stats"):
+		main._open_stats(true)
+		for i in range(25):
+			await get_tree().process_frame
+		screen_shot = "stats"
+	if credits and main.has_method("_open_credits"):
+		main._open_credits(true)
+		for i in range(30):
+			await get_tree().process_frame
+		screen_shot = "credits"
+	if map_open and main.get("_map_screen") != null \
+				and main.get("player") != null:
+		var ms: Control = main.get("_map_screen")
+		var p2: Node3D = main.get("player")
+		var target := Vector3.INF
+		var waypoint := Vector3.INF
+		var lms: Array = main.get("_landmarks")
+		if lms.size() >= 3:
+			var lm_a: Dictionary = lms[1]
+			var lm_b: Dictionary = lms[2]
+			var pa: Vector3 = lm_a.get("pos", Vector3.ZERO)
+			var pb: Vector3 = lm_b.get("pos", Vector3.ZERO)
+			target = Vector3(pa.x, 0.0, pa.z)
+			waypoint = Vector3(pb.x, 0.0, pb.z)
+		ms.open(p2.global_position, p2.rotation.y, target, waypoint)
+		for i in range(30):
+			await get_tree().process_frame
+		screen_shot = "map"
+	if touch and main.get("_touch") != null:
+		(main.get("_touch") as CanvasLayer).visible = true
+		for i in range(5):
+			await get_tree().process_frame
+		screen_shot = "touch"
+	if screen_shot != "":
+		print("ui screen captured: ", screen_shot)
+
 	if cardmode != "":
 		# Issue #349 acceptance: slam the busted/gaya card in post-settle
 		# and let the title tween + bar breathing play out (~75 frames)
@@ -231,7 +411,10 @@ func _ready() -> void:
 				bc.show_busted(4, 400)
 			else:
 				bc.show_wasted()
-			for i in range(75):
+			# ~25 frames is plenty under software GL: the flash-in tween is
+			# wall-clock fast (0.14-0.22 s); the old 75-frame wait burned
+				# ~2 wall-minutes per capture for no extra state.
+			for i in range(25):
 				await get_tree().process_frame
 
 	if camelev > 0.0:
