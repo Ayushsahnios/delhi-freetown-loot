@@ -17,8 +17,16 @@ signal roadblock_crash
 
 const PED_HEAT := 2.0
 const RAM_HEAT := 1.0
-const MAX_HEAT := 5.0
-const MAX_STARS := 5
+## Issue #390: six stars, SA-style — the last one is a swarm.
+const MAX_HEAT := 6.0
+const MAX_STARS := 6
+## Foot constables (issue #390): the 1-star answer — pairs on foot who
+## jog after the legend. Jeeps own 2 stars up; at 5-6 the swarm adds
+## extra jeeps AND brings the beat cops back.
+const FOOT_SPEED := 5.4
+const FOOT_SIGHT := 30.0
+const FOOT_ARREST_R := 2.3
+const FOOT_SPACING := 34.0
 const SIGHT := 55.0
 ## Issue #350: swinging the bat within this distance of a patrol
 ## jeep reads as street trouble — one star, no more.
@@ -63,6 +71,9 @@ var respect := false
 
 var _player: Node3D = null
 var _jeeps: Array[Dictionary] = []
+## Issue #390: on-foot constables — {node, cd} chasing on foot at
+## 1-2 stars and again in the 5-6 star swarm.
+var _foot: Array[Dictionary] = []
 var _rng := RandomNumberGenerator.new()
 var _world := 0.0
 var _pitch := 0.0
@@ -160,10 +171,13 @@ func roadblock_positions() -> Array[Vector3]:
 
 
 func jeep_positions() -> Array[Vector3]:
-	## Live positions of the pursuing jeeps, for the minimap.
+	## Live positions of the pursuing jeeps — and the beat constables
+	## (issue #390: foot cops blip on the radar like any other heat).
 	var pts: Array[Vector3] = []
 	for j in _jeeps:
 		pts.append(j.node.position)
+	for f in _foot:
+		pts.append((f["node"] as Node3D).position)
 	return pts
 
 func gun_ping(pos: Vector3) -> bool:
@@ -219,19 +233,47 @@ func _physics_process(delta: float) -> void:
 	var p: Vector3 = _player.global_position
 	if _stars <= 0:
 		_clear()
-	var want := _stars
+	# Escalation ladder (issue #390): 1 star = beat constables on foot;
+	# 2-4 = one jeep per star past the first; 5-6 = the swarm (extra
+	# jeeps, tighter gaps) with the foot patrol back in the mix.
+	var foot_want := 0
+	if _stars == 1:
+		foot_want = 3
+	elif _stars == 2:
+		foot_want = 2
+	elif _stars >= 5:
+		foot_want = 2
+	var jeep_want := 0
+	if _stars >= 2:
+		jeep_want = _stars - 1
+		if _stars >= 5:
+			jeep_want += 2
 	var spawn_gap := maxf(0.35, SPAWN_CD_MAX - SPAWN_CD_PER_STAR * _stars)
-	while _jeeps.size() < want and _spawn_cd <= 0.0:
+	while _jeeps.size() < jeep_want and _spawn_cd <= 0.0:
 		_spawn_jeep(p)
 		_spawn_cd = spawn_gap
-	while _jeeps.size() > want:
+	while _jeeps.size() > jeep_want:
 		_despawn_far(p)
+	# Beat constables roll as a patrol — all at once, not metered by the
+	# jeep cadence (the gate caught jeeps starving the foot spawns).
+	while _foot.size() < foot_want:
+		_spawn_foot(p)
+	while _foot.size() > foot_want:
+		var gone: Dictionary = _foot.pop_back()
+		(gone["node"] as Node3D).queue_free()
+	_tick_foot(p, delta)
 	var seen := false
 	for j in _jeeps:
 		var np: Vector3 = j.node.position
 		if Vector2(np.x - p.x, np.z - p.z).length() < SIGHT:
 			seen = true
 			break
+	if not seen:
+		for f in _foot:
+			var fp: Vector3 = f.node.position
+			if Vector2(fp.x - p.x, fp.z - p.z).length() < FOOT_SIGHT:
+				seen = true
+				break
 	if seen:
 		_unseen = 0.0
 	else:
@@ -276,7 +318,11 @@ func _tick_arrest(p: Vector3, delta: float) -> void:
 		var jp: Vector3 = j.node.position
 		if Vector2(jp.x - p.x, jp.z - p.z).length() < ARREST_RADIUS:
 			near += 1
-	if near >= ARREST_JEEPS:
+	# Issue #390: beat constables cornering the legend count toward the
+	# arrest the same way — foot-cop heat ends on foot.
+	near += _foot_near(p, FOOT_ARREST_R + 0.6)
+	if near >= ARREST_JEEPS or (near >= 1 and _jeeps.is_empty() \
+			and _foot.size() >= 2):
 		_arrest_t += delta
 		if _arrest_t >= ARREST_HOLD and not _arrested:
 			_arrested = true
@@ -372,6 +418,72 @@ func _spawn_jeep(p: Vector3) -> void:
 	_jeeps.append(j)
 
 
+func _spawn_foot(p: Vector3) -> void:
+	## Issue #390: a beat constable — khaki capsule, cap, jog. Spawns
+	## a block off and runs straight at the legend.
+	var ang := _rng.randf() * TAU
+	var pos := p + Vector3(cos(ang), 0.0, sin(ang)) * FOOT_SPACING
+	var node := Node3D.new()
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.62, 0.55, 0.4)
+	var body := MeshInstance3D.new()
+	var bm := CapsuleMesh.new()
+	bm.radius = 0.22
+	bm.height = 1.1
+	body.mesh = bm
+	body.position = Vector3(0.0, 0.85, 0.0)
+	body.material_override = mat
+	node.add_child(body)
+	var head := MeshInstance3D.new()
+	var hm := SphereMesh.new()
+	hm.radius = 0.16
+	hm.height = 0.32
+	head.mesh = hm
+	head.position = Vector3(0.0, 1.55, 0.0)
+	head.material_override = mat
+	node.add_child(head)
+	var cap := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.17
+	cm.bottom_radius = 0.17
+	cm.height = 0.09
+	cap.mesh = cm
+	cap.position = Vector3(0.0, 1.66, 0.0)
+	var capmat := StandardMaterial3D.new()
+	capmat.albedo_color = Color(0.16, 0.2, 0.28)
+	cap.material_override = capmat
+	node.add_child(cap)
+	node.position = Vector3(pos.x, 0.0, pos.z)
+	add_child(node)
+	_foot.append({"node": node, "cd": 0.0})
+
+
+func _tick_foot(p: Vector3, delta: float) -> void:
+	## The constables jog at the legend, stop inside arm's reach, and
+	## count toward the arrest clock when they have them cornered.
+	for f in _foot:
+		var node: Node3D = f["node"]
+		var to: Vector3 = p - node.position
+		to.y = 0.0
+		var d := to.length()
+		if d > FOOT_ARREST_R:
+			node.position += to.normalized() * FOOT_SPEED * delta
+			node.look_at(Vector3(p.x, node.position.y, p.z), Vector3.UP)
+			# A little stride bob so they read as running, not gliding.
+			node.position.y = absf(sin(Engine.get_physics_frames() 					* 0.25 + float(f["node"].get_instance_id() % 10))) * 0.04
+		else:
+			node.look_at(Vector3(p.x, node.position.y, p.z), Vector3.UP)
+
+
+func _foot_near(p: Vector3, radius: float) -> int:
+	var n := 0
+	for f in _foot:
+		var fp: Vector3 = f["node"].position
+		if Vector2(fp.x - p.x, fp.z - p.z).length() < radius:
+			n += 1
+	return n
+
+
 func _despawn_far(p: Vector3) -> void:
 	var worst_i := 0
 	var worst_d := -1.0
@@ -389,6 +501,9 @@ func _clear() -> void:
 	for j in _jeeps:
 		j.node.queue_free()
 	_jeeps.clear()
+	for f in _foot:
+		(f["node"] as Node3D).queue_free()
+	_foot.clear()
 
 
 func _clear_roadblocks() -> void:
