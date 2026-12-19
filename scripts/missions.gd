@@ -63,6 +63,24 @@ var _dlg: CanvasLayer
 var _obj_hud: Label
 var _toast: Label
 var _banner_tween: Tween
+## Respect (issue #393): the SA-style rep counter — every completed job
+## pays cash AND standing; milestones live in the stats page.
+var respect := 0
+## Named givers (issue #393): the letter beacons and NPC figures key off
+## these; defs without an entry fall back to the dialogue speaker's
+## initial.
+const GIVER_NAMES := {
+	"gate_stroll": "Marshal",
+	"cp_crate": "Dhaba",
+	"chai_run": "Chachi",
+	"skyline_ring": "Photu",
+	"cp_race": "Sadda",
+	"hot_box": "Guddu",
+	"chor_chase": "Thana",
+	"shaadi_run": "Bandwala",
+	"shove_dare": "Guddu",
+	"moon_rally": "Photu",
+}
 var _cash_hud: Label
 ## Roll-up display value (issue #398 / #391 fold): the counter counts
 ## to the new wallet, it never snaps.
@@ -114,7 +132,12 @@ func active_target() -> Vector3:
 	if _active.is_empty():
 		return Vector3.INF
 	var objs: Array = _active["def"]["objs"]
-	return objs[int(_active["stage"])]["pos"]
+	var obj: Dictionary = objs[int(_active["stage"])]
+	# Posless objectives (shove_n, issue #393): nothing to point at —
+	# the HUD counts, the map doesn't.
+	if not obj.has("pos"):
+		return Vector3.INF
+	return obj["pos"]
 
 
 func abort_active(reason: String) -> void:
@@ -557,6 +580,71 @@ func _build_defs() -> void:
 			"repeatable": true,
 		},
 	]
+	# Variety pack 2 (issue #393): a no-gore rampage dare and a timed
+	# night rally — new objective shapes on the same plumbing.
+	_defs.append({
+		"id": "shove_dare",
+		"title": "Shove dare: clear the floor",
+		"lines": [
+			{
+				"speaker": "Guddu",
+				"text": "Dance floor's too crowded, and the bouncers only respect one argument. Bat up — tip six of them over. Nobody bleeds, everybody runs.",
+				"color": Color(0.9, 0.5, 0.3),
+			},
+			{
+				"speaker": "Guddu",
+				"text": "Fifty seconds and Rs 400 says you clear it.",
+				"color": Color(0.9, 0.5, 0.3),
+				"choices": ["Take the dare", "Not now"],
+			},
+		],
+		"giver": Vector3(-6.0, 0.0, 62.0),
+		"objectives": [
+			{
+				"kind": "shove_n",
+				"label": "Tip the crowd over (bat)",
+				"count": 6,
+				"time": 50.0,
+			},
+		],
+		"fail": "the floor filled back up",
+		"reward": 400,
+		"repeatable": true,
+	})
+	_defs.append({
+		"id": "moon_rally",
+		"title": "Moon rally: five stops, one night",
+		"lines": [
+			{
+				"speaker": "Photu",
+				"text": "Night city, five stops, ninety seconds on the watch. Chor Bazaar, the fort gate, the station yard, CP green, back to me.",
+				"color": Color(0.7, 0.85, 1.0),
+			},
+			{
+				"speaker": "Photu",
+				"text": "Rs 550 if the watch says you made it. Run it on foot or grab something loud.",
+				"color": Color(0.7, 0.85, 1.0),
+				"choices": ["Take the job", "Not now"],
+			},
+		],
+		"giver": Vector3(14.0, 0.0, 14.0),
+		"objectives": [
+			{"kind": "reach", "label": "Chor Bazaar",
+					"pos": Vector3(-63.0, 0.0, 75.0), "radius": 7.0},
+			{"kind": "reach", "label": "Purani Dilli gate",
+					"pos": Vector3(-92.0, 0.0, 104.0), "radius": 8.0},
+			{"kind": "reach", "label": "Station yard",
+					"pos": Vector3(-136.0, 0.0, -6.0), "radius": 9.0},
+			{"kind": "reach", "label": "CP green",
+					"pos": Vector3(0.0, 0.0, -104.0), "radius": 8.0},
+			{"kind": "reach", "label": "Back to Photu",
+					"pos": Vector3(14.0, 0.0, 14.0), "radius": 6.0},
+		],
+		"time": 90.0,
+		"fail": "the watch ran out",
+		"reward": 550,
+		"repeatable": true,
+	})
 	# Story arcs come from a const (read-only) dictionary — duplicate them
 	# so the runtime state fields written in _ready() never hit the shared
 	# read-only source definitions (which aborts mission setup on fresh start).
@@ -697,6 +785,22 @@ func _tick_active(delta: float) -> void:
 		if _tick_racers(delta):
 			_fail_mission("a rival crossed the line first")
 			return
+	if String(obj.get("kind", "")) == "shove_n":
+		# Shove dare (issue #393): a rampage-style count objective —
+		# nobody is hurt, the crowd gets knocked down and bolts; the
+		# counter fills on the peds' knocked signal.
+		var have := int(_active.get("knocks", 0))
+		var want := int(obj.get("count", 6))
+		_obj_hud.text = "> %s  (%d/%d)" % [String(obj["label"]),
+				have, want]
+		if float(_active["time"]) > 0.0:
+			_obj_hud.text += "  ·  " + _fmt_time(float(_active["left"]))
+		if have >= want:
+			if stage == objs.size() - 1:
+				_complete_mission()
+			else:
+				_advance_stage(objs, stage)
+		return
 	var d := _flat_dist(_player.global_position, obj["pos"])
 	var txt := "> %s  (%d/%d)  ·  %d m" % [String(obj["label"]), stage + 1, objs.size(), int(round(d))]
 	if float(_active["time"]) > 0.0:
@@ -750,6 +854,18 @@ func _start_mission(def: Dictionary) -> void:
 	_banner("JOB — %s" % String(def["title"]).to_upper(), Color(1.0, 0.86, 0.3), 1.6)
 
 
+func note_knock(count: int) -> void:
+	## Shove-dare objective feed (issue #393): the peds' knocked signal
+	## lands here; only the active count objective listens.
+	if _active.is_empty():
+		return
+	var objs: Array = _active["def"]["objs"]
+	var obj: Dictionary = objs[int(_active["stage"])]
+	if String(obj.get("kind", "")) != "shove_n":
+		return
+	_active["knocks"] = int(_active.get("knocks", 0)) + count
+
+
 func _advance_stage(objs: Array, stage: int) -> void:
 	_active["stage"] = stage + 1
 	_spawn_objective(objs[stage + 1])
@@ -780,6 +896,13 @@ func _complete_mission() -> void:
 	cash += reward
 	_ledger_add("missions", reward)
 	_post_cash()
+	# Respect (issue #393): standing pays with the paisa — a flat point
+	# per job plus a sliver for the fat payouts.
+	respect += 1 + int(reward / 250.0)
+	if respect % 10 == 0:
+		_toast.text = "RESPECT %d  ·  the streets know your name" % respect
+		_toast.visible = true
+		_toast_t = 2.2
 	var id := String(def["id"])
 	completed[id] = int(completed.get(id, 0)) + 1
 	session_missions += 1
@@ -870,8 +993,52 @@ func _spawn_giver(def: Dictionary) -> void:
 		label.no_depth_test = true
 		label.position = pos + Vector3(0.0, 8.6, 0.0)
 		add_child(label)
+	# Issue #393: a person stands at every beacon — a stylized street
+	# figure (capsule + head, outfit keyed to the marker) plus the SA
+	# letter beacon: the giver's initial glowing at beam height so jobs
+	# read from across the street.
+	var giver_name: String = GIVER_NAMES.get(String(def["id"]),
+			"G")
+	var npc := Node3D.new()
+	var outfit: Color = Color(1.0 - mc.r, 1.0 - mc.g, 1.0 - mc.b).lerp(Color(0.5, 0.42, 0.55), 0.5)
+	var omat := StandardMaterial3D.new()
+	omat.albedo_color = outfit
+	var body := MeshInstance3D.new()
+	var bmesh := CapsuleMesh.new()
+	bmesh.radius = 0.22
+	bmesh.height = 1.15
+	body.mesh = bmesh
+	body.position = Vector3(0.0, 0.9, 0.0)
+	body.material_override = omat
+	npc.add_child(body)
+	var head := MeshInstance3D.new()
+	var hmesh := SphereMesh.new()
+	hmesh.radius = 0.16
+	hmesh.height = 0.32
+	head.mesh = hmesh
+	head.position = Vector3(0.0, 1.58, 0.0)
+	var hmat := StandardMaterial3D.new()
+	hmat.albedo_color = Color(0.72, 0.58, 0.44)
+	head.material_override = hmat
+	npc.add_child(head)
+	npc.position = pos + Vector3(0.0, 0.0, 1.6)
+	add_child(npc)
+	# Tree first, then face the marker (look_at off-tree errors).
+	npc.look_at(pos + Vector3(pos.z, 0.0, -pos.x), Vector3.UP)
+	var letter := Label3D.new()
+	letter.text = giver_name.left(1).to_upper()
+	letter.font_size = 26
+	letter.outline_size = 9
+	letter.outline_modulate = Color(0.04, 0.04, 0.08, 0.95)
+	letter.modulate = mc.lightened(0.25)
+	letter.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	letter.fixed_size = true
+	letter.no_depth_test = true
+	letter.position = pos + Vector3(0.0, 7.2, 0.0)
+	add_child(letter)
 	_states[String(def["id"])] = "available"
-	_givers[String(def["id"])] = {"ring": ring, "beam": beam, "label": label}
+	_givers[String(def["id"])] = {"ring": ring, "beam": beam,
+			"label": label, "npc": npc, "letter": letter}
 	if def.has("after"):
 		# Finale chain: locked until every prerequisite mission is done.
 		_states[String(def["id"])] = "locked"
@@ -883,6 +1050,10 @@ func _spawn_objective(obj: Dictionary) -> void:
 	if String(obj.get("kind", "")) == "chase":
 		# No static ring for a moving target — the thief figure and his
 		# CHOR tag are the marker (issue #190).
+		return
+	if String(obj.get("kind", "")) == "shove_n" or not obj.has("pos"):
+		# Count objectives (issue #393): no ground marker — the HUD
+		# counter is the target.
 		return
 	var pos: Vector3 = obj["pos"]
 	var radius := float(obj["radius"])
@@ -1070,9 +1241,12 @@ func _show_giver(id: String, on: bool) -> void:
 	var g: Dictionary = _givers[id]
 	g["ring"].visible = on
 	g["beam"].visible = on
-	var lb: Label3D = g["label"]
-	if lb != null:
-		lb.visible = on
+	# Issue #393: the NPC figure and letter beacon are part of the
+	# marker's presence — they retire with the ring when a job goes
+	# dark (done/cooldown), and return with it for repeatables.
+	for part in ["label", "npc", "letter"]:
+		if g.has(part) and g[part] != null:
+			(g[part] as Node3D).visible = on
 
 
 func _xmat(color: Color, alpha: float) -> StandardMaterial3D:

@@ -65,6 +65,12 @@ jobs:
           timeout 240 godot --headless --path . res://scenes/combat_check.tscn 2>&1 | tee /tmp/combat.log
           grep -q "COMBAT-RESULT: PASS" /tmp/combat.log
 
+      - name: Giver system gate (issue 393)
+        run: |
+          set -o pipefail
+          timeout 240 godot --headless --path . res://scenes/givers_check.tscn 2>&1 | tee /tmp/givers.log
+          grep -q "GIVERS-RESULT: PASS" /tmp/givers.log
+
       - name: Carjack + damage gate (issue 389)
         run: |
           set -o pipefail

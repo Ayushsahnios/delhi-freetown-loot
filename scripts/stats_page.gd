@@ -61,16 +61,19 @@ func _refresh() -> void:
 	var fares := 0
 	var missions := 0
 	var earned := 0
+	var respect := 0
 	if _game != null:
 		km = maxf(float(_game._stat_m), 0.0) / 1000.0
 		fares = int(_game._missions.session_fares)
 		missions = int(_game._missions.session_missions)
 		earned = int(_game._missions.session_earned)
+		respect = int(_game._missions.respect)
 	var lines: Array[String] = [
 		"Distance driven   %s" % ("%.1f km" % km),
 		"Fares completed   %d" % fares,
 		"Missions completed   %d" % missions,
 		"Money earned   Rs %d" % earned,
+		"Respect   %d" % respect,
 	]
 	_rows.text = "\n".join(lines)
 

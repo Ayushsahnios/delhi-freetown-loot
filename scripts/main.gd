@@ -2042,6 +2042,9 @@ func _start_game(def: Dictionary, save: Dictionary = {}) -> void:
 	add_child(_missions)
 	_missions.register_player(player)
 	_missions.mission_completed.connect(_on_mission_completed)
+	# Shove-dare feed (issue #393): crowd knockdowns land in the active
+	# count objective.
+	_peds.knocked.connect(_missions.note_knock)
 	_missions.mission_failed.connect(_on_mission_failed)
 	_missions.payoff_unlocked.connect(_on_payoff_unlocked)
 	_food.register(player, _health, _missions, _audio, _prompt_bus)
@@ -3488,6 +3491,7 @@ func _collect_save() -> Dictionary:
 		"heading": heading,
 		"day_t": day_t,
 		"missions_completed": _missions.completed,
+		"respect": _missions.respect,
 		"day_ledger": _missions.ledger_snapshot(),
 		"legend_payoffs": _missions.payoffs_snapshot(),
 	}
@@ -3530,6 +3534,8 @@ func _apply_save(save: Dictionary) -> void:
 	_prev_day_t = day_t
 	_health.restore(float(save.get("hp", 100.0)))
 	var missions_done = save.get("missions_completed", {})
+	# Respect (issue #393): standing rides the save next to the wallet.
+	_missions.respect = int(save.get("respect", 0))
 	if typeof(missions_done) != TYPE_DICTIONARY:
 		missions_done = {}
 	_missions.restore(int(save.get("cash", 0)), missions_done)
