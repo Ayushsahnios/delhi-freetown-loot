@@ -166,6 +166,15 @@ func jeep_positions() -> Array[Vector3]:
 		pts.append(j.node.position)
 	return pts
 
+func gun_ping(pos: Vector3) -> bool:
+	## Issue #388: firing in the street — each shot nudges the heat the
+	## way a bat swing does, only heavier (0.35 stars a round). True
+	## when the heat actually moved.
+	if _stars >= MAX_STARS:
+		return false
+	_raise(0.35)
+	return true
+
 func bat_ping(pos: Vector3) -> bool:
 	## Issue #350: the bat came out a swing's length from a patrol.
 	## Brandishing close to the jeeps raises one star (respect rules

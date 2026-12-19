@@ -80,8 +80,15 @@ func _setup_inputs() -> void:
 	_add_keys("cycle_outfit", [KEY_Y])
 	_add_keys("bribe", [KEY_B])
 	_add_keys("switch_character", [KEY_TAB])
-	_add_keys("debug_hurt", [KEY_X])
-	_add_keys("debug_fall", [KEY_C])
+	# Combat (issue #388): digits pick the tool, Z / right trigger fire,
+	# and the soft lock-on cycles on Tab's neighbour. X/C debug binds
+	# retired — the combat loop owns those keys now.
+	_add_keys("weapon_1", [KEY_1])
+	_add_keys("weapon_2", [KEY_2])
+	_add_keys("weapon_3", [KEY_3])
+	_add_keys("weapon_4", [KEY_4])
+	_add_keys("fire", [KEY_Z])
+	_add_keys("cycle_lock", [KEY_C])
 	_add_keys("save", [KEY_F9])
 	_add_keys("pause", [KEY_ESCAPE])
 	# City map (issue #189): full-screen map, custom waypoint, routing
@@ -114,6 +121,9 @@ func _setup_inputs() -> void:
 	_add_joy_buttons("save", [JOY_BUTTON_START])
 	_add_joy_buttons("pause", [JOY_BUTTON_BACK])
 	_add_joy_buttons("map", [JOY_BUTTON_LEFT_SHOULDER])
+	# Combat on the pad: right trigger fires (soft lock-on aims), and
+	# D-pad up/down pick tools.
+	_add_joy_axis("fire", JOY_AXIS_TRIGGER_RIGHT, 1.0)
 	for action in ["move_forward", "move_back", "move_left", "move_right"]:
 		InputMap.action_set_deadzone(action, 0.2)
 
