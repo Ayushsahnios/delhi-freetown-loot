@@ -89,6 +89,11 @@ func _setup_inputs() -> void:
 	_add_keys("weapon_4", [KEY_4])
 	_add_keys("fire", [KEY_Z])
 	_add_keys("cycle_lock", [KEY_C])
+	# Economy shops (issue #394): U/I/O at any counter — safehouse door,
+	# arms dealer stock.
+	_add_keys("shop_buy_1", [KEY_U])
+	_add_keys("shop_buy_2", [KEY_I])
+	_add_keys("shop_buy_3", [KEY_O])
 	_add_keys("save", [KEY_F9])
 	_add_keys("pause", [KEY_ESCAPE])
 	# City map (issue #189): full-screen map, custom waypoint, routing

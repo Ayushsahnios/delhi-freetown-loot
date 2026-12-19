@@ -269,7 +269,7 @@ func _process(_delta: float) -> void:
 		line = "TAILOR · %s Rs %d  ·  [T] buy + wear  ·  [Y] next look" \
 				% [String(look["name"]), int(look["price"])]
 	if _bus != null and _bus.has_method("post"):
-		_bus.post("wardrobe", line, 20)
+		_bus.post("wardrobe", line, 25)
 
 
 func _wear(id: String, key: String) -> void:
