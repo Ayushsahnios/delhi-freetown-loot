@@ -70,9 +70,9 @@ var _drop_t := 0.0
 var _t := 0.0
 var _radio_t := 0.0
 
-var _prompt: Label
-var _toast: Label
-var _toast_tween: Tween
+## Issue #398: fare prompts/toasts ride the bus (audit U1 — this
+## prompt and the wardrobe's shared the -60/-62 band).
+var _bus: CanvasLayer = null
 
 
 func setup(landmarks: Array[Dictionary]) -> void:
@@ -85,9 +85,10 @@ func setup(landmarks: Array[Dictionary]) -> void:
 	_build_ui()
 
 
-func register(p: CharacterBody3D, missions) -> void:
+func register(p: CharacterBody3D, missions, bus: CanvasLayer = null) -> void:
 	_player = p
 	_missions = missions
+	_bus = bus
 
 
 ## Public: drop a fare without pay (death / arrest reset).
@@ -96,7 +97,7 @@ func drop_fare(reason: String) -> void:
 		return
 	_fare = {}
 	_grace_reset()
-	_prompt.visible = false
+	_retract()
 	_show_toast("Fare walked off — %s" % reason)
 
 
@@ -120,7 +121,7 @@ func _tick_cruising(delta: float, current_auto, driving: bool) -> void:
 	if not driving:
 		for h in _hails:
 			h["node"].visible = false
-		_prompt.visible = false
+		_retract()
 		_radio_t = 0.0
 		return
 	var pos: Vector3 = current_auto.global_position
@@ -143,7 +144,7 @@ func _tick_cruising(delta: float, current_auto, driving: bool) -> void:
 		else:
 			node.visible = false
 	if nearest.is_empty():
-		_prompt.visible = false
+		_retract()
 		# Radio call (issue #203): nothing waving nearby, so dispatch
 		# points the driver at the closest roadside hail on the map.
 		_radio_t += delta
@@ -162,8 +163,7 @@ func _tick_cruising(delta: float, current_auto, driving: bool) -> void:
 				_compass(pos, spot["pos"]), int(spot_d)])
 		return
 	_radio_t = 0.0
-	_prompt.text = "TAXI · stop by the raised hand to pick up"
-	_prompt.visible = true
+	_post("TAXI · stop by the raised hand to pick up", 25)
 	if current_auto.current_speed() < STOP_SPEED:
 		_board_t += delta
 		if _board_t >= DWELL:
@@ -185,9 +185,8 @@ func _tick_fare(delta: float, current_auto, driving: bool) -> void:
 		var d := _flat(pos, dest["center"])
 		var meter := _meter()
 		var ride := "clean" if knocks == 0 else "%d knocks" % knocks
-		_prompt.text = "FARE → %s %s %dm  ·  meter Rs %d · %s — stop at the drop" % [
-			String(dest["name"]), _compass(pos, dest["center"]), int(d), meter, ride]
-		_prompt.visible = true
+		_post("FARE → %s %s %dm  ·  meter Rs %d · %s — stop at the drop" % [
+			String(dest["name"]), _compass(pos, dest["center"]), int(d), meter, ride], 40)
 		if d < DROP_R and current_auto.current_speed() < STOP_SPEED:
 			_drop_t += delta
 			if _drop_t >= DWELL:
@@ -197,8 +196,7 @@ func _tick_fare(delta: float, current_auto, driving: bool) -> void:
 	else:
 		_drop_t = 0.0
 		_fare["grace"] = float(_fare["grace"]) - delta
-		_prompt.text = "Fare waiting in the rickshaw · %ds to walk off" % int(ceilf(float(_fare["grace"])))
-		_prompt.visible = true
+		_post("Fare waiting in the rickshaw · %ds to walk off" % int(ceilf(float(_fare["grace"]))), 40)
 		if float(_fare["grace"]) <= 0.0:
 			drop_fare("kept waiting")
 
@@ -246,7 +244,7 @@ func _drop_off(current_auto) -> void:
 	_drop_t = 0.0
 	_missions.earn(fare + tip, "fares")
 	_show_toast("FARE PAID · +Rs %d at %s · %s" % [fare + tip, String(dest["name"]), note])
-	_prompt.visible = false
+	_retract()
 
 
 # ---------------------------------------------------------------- helpers
@@ -352,37 +350,20 @@ func _build_passenger() -> Node3D:
 # ---------------------------------------------------------------- ui
 
 func _build_ui() -> void:
-	var layer := CanvasLayer.new()
-	layer.layer = 12
-	add_child(layer)
-	_prompt = Label.new()
-	_prompt.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_prompt.offset_bottom = -62.0
-	_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_prompt.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	_prompt.add_theme_font_size_override("font_size", 17)
-	_prompt.add_theme_color_override("font_color", Color(1.0, 0.87, 0.55))
-	_prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_prompt.visible = false
-	layer.add_child(_prompt)
-	_toast = Label.new()
-	_toast.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_toast.offset_bottom = -110.0
-	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	_toast.add_theme_font_size_override("font_size", 20)
-	_toast.add_theme_color_override("font_color", Color(0.55, 1.0, 0.6))
-	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_toast.visible = false
-	layer.add_child(_toast)
+	pass
+	# Issue #398: the -62/-110 labels are gone — the bus owns the band.
+
+
+func _post(text: String, priority: int) -> void:
+	if _bus != null and _bus.has_method("post"):
+		_bus.post("taxi", text, priority)
+
+func _retract() -> void:
+	if _bus != null and _bus.has_method("retract"):
+		_bus.retract("taxi")
 
 
 func _show_toast(text: String) -> void:
-	_toast.text = text
-	_toast.visible = true
-	if _toast_tween != null and _toast_tween.is_valid():
-		_toast_tween.kill()
-	_toast.modulate.a = 1.0
-	_toast_tween = create_tween()
-	_toast_tween.tween_interval(2.6)
-	_toast_tween.tween_property(_toast, "modulate:a", 0.0, 0.6)
+	if _bus != null and _bus.has_method("say"):
+		_bus.say(text)
+

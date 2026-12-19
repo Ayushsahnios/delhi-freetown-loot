@@ -38,6 +38,8 @@ const MiniMapScript := preload("res://scripts/minimap.gd")
 const MapScreenScript := preload("res://scripts/map_screen.gd")
 const RouteArrowScript := preload("res://scripts/route_arrow.gd")
 const CharactersScript := preload("res://scripts/characters.gd")
+const PromptBus := preload("res://scripts/prompt_bus.gd")
+const HudStars := preload("res://scripts/hud_stars.gd")
 const FoodScript := preload("res://scripts/food.gd")
 const InteriorsScript := preload("res://scripts/interiors.gd")
 const WardrobeScript := preload("res://scripts/wardrobe.gd")
@@ -166,8 +168,9 @@ var _photo: Node
 var _hud_hp_bg: ColorRect
 var _hud_hp_fill: ColorRect
 var _hud_hp_text: Label
-var _hud_stars: Label
-var _hud_paan: Label
+var _hud_stars: Control
+## Issue #398: the one bottom-band prompt + toast surface (audit U1/U18).
+var _prompt_bus: CanvasLayer
 var _paan_shops: Array[Vector3] = []
 var _paan_table_mesh: Mesh
 var _paan_crate_mesh: Mesh
@@ -194,8 +197,6 @@ var _hud_msg: Label
 var _controls_card: CanvasLayer = null
 var _card_alive := 0.0
 var _flash_tween: Tween
-var _toast: Label
-var _toast_tween: Tween
 var _ledger_card: Control
 var _ledger_tween: Tween
 var _hud_radio_tween: Tween
@@ -1543,14 +1544,17 @@ func _build_hud() -> void:
 	_hud_name = Label.new()
 	_hud_name.position = Vector2(16, 12)
 	_hud_name.add_theme_font_size_override("font_size", 22)
+	UiStyle.outline(_hud_name, 5)
 	layer.add_child(_hud_name)
 	_hud_clock = Label.new()
 	_hud_clock.position = Vector2(16, 44)
 	_hud_clock.add_theme_font_size_override("font_size", 16)
+	UiStyle.outline(_hud_clock, 5)
 	layer.add_child(_hud_clock)
 	_hud_day = Label.new()
 	_hud_day.position = Vector2(16, 70)
 	_hud_day.add_theme_font_size_override("font_size", 13)
+	UiStyle.outline(_hud_day, 5)
 	layer.add_child(_hud_day)
 
 	_hud_hp_bg = ColorRect.new()
@@ -1568,26 +1572,25 @@ func _build_hud() -> void:
 	_hud_hp_text = Label.new()
 	_hud_hp_text.position = Vector2(242, 93)
 	_hud_hp_text.add_theme_font_size_override("font_size", 13)
+	UiStyle.outline(_hud_hp_text, 5)
 	_hud_hp_text.visible = false
 	layer.add_child(_hud_hp_text)
-	_hud_stars = Label.new()
-	_hud_stars.position = Vector2(1004, 14)
-	_hud_stars.add_theme_font_size_override("font_size", 24)
-	_hud_stars.add_theme_color_override("font_color", Color(1.0, 0.83, 0.25))
-	_hud_stars.visible = false
+	# Wanted readout (issue #398, audit U6): real star glyphs, drawn as
+	# five-point polygons with a dark rim, right-anchored so the top-
+	# right column hugs the edge at a fixed margin instead of absolute
+	# pixels (audit U14).
+	_hud_stars = HudStars.new()
+	_hud_stars.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_hud_stars.offset_left = -240.0
+	_hud_stars.offset_top = 12.0
+	_hud_stars.offset_right = -16.0
+	_hud_stars.offset_bottom = 46.0
 	layer.add_child(_hud_stars)
-	# Paan-shop bribe prompt (issue #188): one line above the stall food
-	# prompt — only ever visible while carrying heat near a counter.
-	_hud_paan = Label.new()
-	_hud_paan.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_hud_paan.offset_bottom = -160.0
-	_hud_paan.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hud_paan.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	_hud_paan.add_theme_font_size_override("font_size", 18)
-	_hud_paan.add_theme_color_override("font_color", Color(0.65, 1.0, 0.75))
-	_hud_paan.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hud_paan.visible = false
-	layer.add_child(_hud_paan)
+	# The one prompt + toast bus (issue #398, audit U1/U18): every
+	# bottom-band system posts here; one prompt owns the -84 slot, the
+	# toast owns -46 with entry/exit animation.
+	_prompt_bus = PromptBus.new()
+	add_child(_prompt_bus)
 	# Sprint stamina (issue #154): slim cyan bar under the HP bar,
 	# hidden while full — it only surfaces when the legend is burning it.
 	_hud_stam_bg = ColorRect.new()
@@ -1603,9 +1606,15 @@ func _build_hud() -> void:
 	_hud_stam_fill.visible = false
 	layer.add_child(_hud_stam_fill)
 	_hud_radio = Label.new()
-	_hud_radio.position = Vector2(824, 46)
+	_hud_radio.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_hud_radio.offset_left = -320.0
+	_hud_radio.offset_top = 74.0
+	_hud_radio.offset_right = -16.0
+	_hud_radio.offset_bottom = 100.0
+	_hud_radio.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_hud_radio.add_theme_font_size_override("font_size", 15)
 	_hud_radio.add_theme_color_override("font_color", Color(1.0, 0.83, 0.25))
+	UiStyle.outline(_hud_radio, 5)
 	_hud_radio.visible = false
 	layer.add_child(_hud_radio)
 	_flash = ColorRect.new()
@@ -1623,19 +1632,10 @@ func _build_hud() -> void:
 	_hud_msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hud_msg.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_hud_msg.add_theme_font_size_override("font_size", 40)
+	UiStyle.outline(_hud_msg, 6)
 	_hud_msg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hud_msg.visible = false
 	layer.add_child(_hud_msg)
-	_toast = Label.new()
-	_toast.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_toast.offset_bottom = -46.0
-	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	_toast.add_theme_font_size_override("font_size", 20)
-	_toast.add_theme_color_override("font_color", Color(0.85, 1.0, 0.9))
-	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_toast.visible = false
-	layer.add_child(_toast)
 	_minimap = MiniMapScript.new()
 	_minimap.setup(WORLD, PITCH, ROAD, GRID + 1, _landmarks)
 	layer.add_child(_minimap)
@@ -1895,14 +1895,14 @@ func _start_game(def: Dictionary, save: Dictionary = {}) -> void:
 	_missions.mission_completed.connect(_on_mission_completed)
 	_missions.mission_failed.connect(_on_mission_failed)
 	_missions.payoff_unlocked.connect(_on_payoff_unlocked)
-	_food.register(player, _health, _missions, _audio)
+	_food.register(player, _health, _missions, _audio, _prompt_bus)
 	_railway.register(player, _audio)
-	_wardrobe.register(player, _missions, _audio, Callable(self, "_autosave_silent"))
+	_wardrobe.register(player, _missions, _audio, Callable(self, "_autosave_silent"), _prompt_bus)
 	_interiors.register(player, _audio)
 	_interiors3.register(player, _audio)
-	_interiors2.register(player, _audio)
-	_taxi.register(player, _missions)
-	_courier.register(player, _missions)
+	_interiors2.register(player, _audio, _prompt_bus)
+	_taxi.register(player, _missions, _prompt_bus)
+	_courier.register(player, _missions, _prompt_bus)
 	_photo = PhotoScript.new()
 	add_child(_photo)
 	_photo.setup(camera, player, world_env)
@@ -1947,7 +1947,7 @@ func _start_game(def: Dictionary, save: Dictionary = {}) -> void:
 	add_child(_garage_pad)
 	_garage_pad.setup(player, _missions, _garage,
 			Callable(self, "_garage_rollout"), Callable(self, "_riding_vehicle"),
-			Callable(self, "_autosave_silent"))
+			Callable(self, "_autosave_silent"), _prompt_bus)
 	_garage_pad.place(Vector3(ROAD / 2.0 + 5.5, 0.0, 2.0 * PITCH - BLOCK + 2.0))
 
 	_playing = true
@@ -1991,6 +1991,7 @@ func _show_controls_card() -> void:
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_controls_card.add_child(center)
 	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UiStyle.panel())
 	center.add_child(panel)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 8)
@@ -2632,7 +2633,7 @@ func _on_health_changed(hp: float, max_hp: float) -> void:
 func _on_stars_changed(s: int) -> void:
 	_minimap.set_wanted(s)
 	if s <= 0:
-		_hud_stars.visible = false
+		_hud_stars.set_stars(0)
 		_hud_stars.modulate.a = 1.0
 		if _last_stars > 0:
 			_show_toast("HEAT LOST  ·  clean again")
@@ -2646,8 +2647,7 @@ func _on_stars_changed(s: int) -> void:
 					_radio.set_active(true)
 		_last_stars = 0
 		return
-	_hud_stars.visible = true
-	_hud_stars.text = "WANTED  " + "*".repeat(s)
+	_hud_stars.set_stars(s)
 	_chase.set_stars(s)
 	if bool(_radio.get("_active")):
 		# Wanted music takes the head unit until the heat is gone.
@@ -2694,10 +2694,13 @@ func _tick_paan_bribe(_delta: float) -> void:
 	## Paan-shop bribe (issue #188): carrying heat near a counter, paisa in
 	## pocket — press [B] and the heat disappears. After a fix the network
 	## stays hot for the cooldown, so one chase can't be bribed away twice.
-	if _hud_paan == null or _police == null or not _playing or _dead:
+	## Issue #398: rides the prompt bus at escape priority (audit U1) —
+	## it outranks every browsing prompt instead of fighting them at
+	## its own offset.
+	if _prompt_bus == null or _police == null or not _playing or _dead:
 		return
 	if _police.stars() < 1:
-		_hud_paan.visible = false
+		_prompt_bus.retract("paan")
 		return
 	var p: Vector3 = player.global_position
 	var near := false
@@ -2706,28 +2709,30 @@ func _tick_paan_bribe(_delta: float) -> void:
 			near = true
 			break
 	if not near or not player.controls_enabled:
-		_hud_paan.visible = false
+		_prompt_bus.retract("paan")
 		return
 	for d in get_tree().get_nodes_in_group("dialogue"):
 		if d.is_running():
-			_hud_paan.visible = false
+			_prompt_bus.retract("paan")
 			return
 	var cd: float = _police.bribe_cooldown_remaining()
 	if cd > 0.0:
-		_hud_paan.modulate = Color(1.0, 1.0, 1.0)
-		_hud_paan.text = "PAAN SHOP  ·  network hot — %ds" % int(ceil(cd))
-		_hud_paan.visible = true
+		_prompt_bus.post("paan", "PAAN SHOP  ·  network hot — %ds"
+				% int(ceil(cd)), PromptBus.PRIO_ESCAPE)
 		return
 	var cost: int = _police.bribe_cost()
-	_hud_paan.modulate = Color(1.0, 1.0, 1.0) if _missions.cash >= cost \
-			else Color(1.0, 0.55, 0.5)
-	_hud_paan.text = "PAAN SHOP  ·  BRIBE Rs %d  ·  [B]" % cost
-	_hud_paan.visible = true
+	var text := "PAAN SHOP  ·  BRIBE Rs %d  ·  [B]" % cost
+	if _missions.cash < cost:
+		# The old red tint (audit: unreadable mint-on-awning anyway) —
+		# now the shortfall rides the text itself.
+		text = "PAAN SHOP  ·  BRIBE Rs %d  ·  [B] — short Rs %d" \
+				% [cost, cost - _missions.cash]
+	_prompt_bus.post("paan", text, PromptBus.PRIO_ESCAPE)
 	if Input.is_action_just_pressed("bribe"):
 		if _missions.spend(cost):
 			_police.bribe()
 			_show_toast("PAAN SHOP  ·  Rs %d crossed palms — heat gone" % cost)
-			_hud_paan.visible = false
+			_prompt_bus.retract("paan")
 		else:
 			_show_toast("Not enough paisa — Rs %d needed" % cost)
 
@@ -3327,16 +3332,10 @@ func _build_ledger_card() -> Control:
 	layer.layer = 13
 	add_child(layer)
 	var panel := PanelContainer.new()
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.07, 0.06, 0.05, 0.92)
-	style.border_color = Color(1.0, 0.85, 0.2, 0.8)
-	style.set_border_width_all(2)
-	style.set_corner_radius_all(10)
-	style.content_margin_left = 24.0
-	style.content_margin_right = 24.0
-	style.content_margin_top = 14.0
-	style.content_margin_bottom = 16.0
-	panel.add_theme_stylebox_override("panel", style)
+	# Issue #398: the one dark-card panel (audit U-consistency) — same
+	# radius, border and padding family as the onboarding and controls
+	# cards instead of its own one-off stylebox.
+	panel.add_theme_stylebox_override("panel", UiStyle.panel())
 	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	panel.offset_top = 130.0
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3360,17 +3359,12 @@ func _build_ledger_card() -> Control:
 
 
 func _show_toast(text: String) -> void:
-	if _toast == null:
+	## Issue #398: the bus owns the toast slot (one styling, entry/exit
+	## animation, one place — audit U5/U18). Kept as main's public face
+	## because dozens of call sites and the capture harness use it.
+	if _prompt_bus == null:
 		return
-	if _toast_tween != null and _toast_tween.is_valid():
-		_toast_tween.kill()
-	_toast.text = text
-	_toast.visible = true
-	_toast.modulate.a = 1.0
-	_toast_tween = create_tween()
-	_toast_tween.tween_interval(1.4)
-	_toast_tween.tween_property(_toast, "modulate:a", 0.0, 0.5)
-	_toast_tween.tween_callback(func() -> void: _toast.visible = false)
+	_prompt_bus.say(text)
 
 
 func _character_by_id(id: String) -> Dictionary:

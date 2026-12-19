@@ -43,9 +43,7 @@ var _streak := 0
 var franchise := false
 var _t := 0.0
 
-var _prompt: Label
-var _toast: Label
-var _toast_tween: Tween
+var _bus: CanvasLayer = null
 
 
 func setup(landmarks: Array[Dictionary]) -> void:
@@ -61,9 +59,12 @@ func setup(landmarks: Array[Dictionary]) -> void:
 	_build_ui()
 
 
-func register(p: CharacterBody3D, missions) -> void:
+func register(p: CharacterBody3D, missions, bus: CanvasLayer = null) -> void:
 	_player = p
 	_missions = missions
+	# Issue #398: the delivery status line posts at job priority (audit
+	# U1 — it used to collide with the paan bribe prompt 12 px away).
+	_bus = bus
 
 
 func set_franchise(on: bool) -> void:
@@ -80,7 +81,7 @@ func drop_parcel(reason: String) -> void:
 		return
 	_run = {}
 	_streak = 0
-	_prompt.visible = false
+	_retract()
 	_show_toast("Parcel lost — %s, streak reset" % reason)
 
 
@@ -118,9 +119,10 @@ func _tick_open(pos: Vector3) -> void:
 				near = true
 		else:
 			node.visible = false
-	_prompt.visible = near
 	if near:
-		_prompt.text = "COURIER · run or ride through a crate to grab a delivery"
+		_post("COURIER · run or ride through a crate to grab a delivery", 20)
+	else:
+		_retract()
 
 
 func _tick_run(delta: float, pos: Vector3) -> void:
@@ -131,9 +133,8 @@ func _tick_run(delta: float, pos: Vector3) -> void:
 		_expire()
 		return
 	var dist := _flat(pos, dest["center"])
-	_prompt.text = "PARCEL → %s %s %dm · %ds left · streak %d — reach the drop" % [
-		String(dest["name"]), _compass(pos, dest["center"]), int(dist), int(ceilf(left)), _streak]
-	_prompt.visible = true
+	_post("PARCEL → %s %s %dm · %ds left · streak %d — reach the drop" % [
+		String(dest["name"]), _compass(pos, dest["center"]), int(dist), int(ceilf(left)), _streak], 40)
 	if dist < DROP_R:
 		_deliver()
 
@@ -167,13 +168,13 @@ func _deliver() -> void:
 	_run = {}
 	_missions.earn(rounded, "fares")
 	_show_toast("DELIVERED · +Rs %d at %s — streak %d" % [rounded, String(dest["name"]), _streak])
-	_prompt.visible = false
+	_retract()
 
 
 func _expire() -> void:
 	_run = {}
 	_streak = 0
-	_prompt.visible = false
+	_retract()
 	_show_toast("RUN EXPIRED — parcel gone, streak reset")
 
 
@@ -246,37 +247,18 @@ func _build_crate() -> Node3D:
 # ---------------------------------------------------------------- ui
 
 func _build_ui() -> void:
-	var layer := CanvasLayer.new()
-	layer.layer = 12
-	add_child(layer)
-	_prompt = Label.new()
-	_prompt.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_prompt.offset_bottom = -148.0
-	_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_prompt.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	_prompt.add_theme_font_size_override("font_size", 17)
-	_prompt.add_theme_color_override("font_color", Color(0.72, 0.92, 1.0))
-	_prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_prompt.visible = false
-	layer.add_child(_prompt)
-	_toast = Label.new()
-	_toast.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_toast.offset_bottom = -190.0
-	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	_toast.add_theme_font_size_override("font_size", 20)
-	_toast.add_theme_color_override("font_color", Color(0.55, 1.0, 0.6))
-	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_toast.visible = false
-	layer.add_child(_toast)
-
+	# Issue #398: the -148/-190 labels are gone — the bus owns the band
+	# (audit U1: this status line fought the paan prompt for 12 px).
+	pass
 
 func _show_toast(text: String) -> void:
-	_toast.text = text
-	_toast.visible = true
-	if _toast_tween != null and _toast_tween.is_valid():
-		_toast_tween.kill()
-	_toast.modulate.a = 1.0
-	_toast_tween = create_tween()
-	_toast_tween.tween_interval(2.6)
-	_toast_tween.tween_property(_toast, "modulate:a", 0.0, 0.6)
+	if _bus != null and _bus.has_method("say"):
+		_bus.say(text)
+
+func _post(text: String, priority: int) -> void:
+	if _bus != null and _bus.has_method("post"):
+		_bus.post("courier", text, priority)
+
+func _retract() -> void:
+	if _bus != null and _bus.has_method("retract"):
+		_bus.retract("courier")

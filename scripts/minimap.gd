@@ -123,8 +123,13 @@ func _draw() -> void:
 			_barrier(pt)
 	var north := _center + Vector2(0.0, -1.0).rotated(_heading) \
 			* (SIZE / 2.0 - 18.0)
-	draw_string(ThemeDB.fallback_font, north + Vector2(-4.0, 4.0), "N",
-			HORIZONTAL_ALIGNMENT_CENTER, 8.0, 10, Color(1.0, 1.0, 1.0, 0.8))
+	# Issue #398 (audit U8): the compass letter gets a dark offset pass
+	# so it survives bright ground and reads at a glance.
+	draw_string(ThemeDB.fallback_font, north + Vector2(-5.0, 5.0), "N",
+			HORIZONTAL_ALIGNMENT_CENTER, 10.0, 12,
+			Color(0.02, 0.02, 0.04, 0.85))
+	draw_string(ThemeDB.fallback_font, north + Vector2(-5.0, 4.0), "N",
+			HORIZONTAL_ALIGNMENT_CENTER, 10.0, 12, Color(1.0, 1.0, 1.0))
 	var tip := _center + Vector2(0.0, -8.0)
 	var right := _center + Vector2(6.0, 6.0)
 	var left := _center + Vector2(-6.0, 6.0)

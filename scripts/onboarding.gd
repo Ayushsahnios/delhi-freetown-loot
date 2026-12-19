@@ -127,16 +127,10 @@ func _build_card() -> void:
 	layer = 12
 	_panel = PanelContainer.new()
 	_panel.position = Vector2(16, 150)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.0, 0.0, 0.0, 0.55)
-	sb.border_color = GOLD
-	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(6)
-	sb.content_margin_left = 12.0
-	sb.content_margin_right = 12.0
-	sb.content_margin_top = 10.0
-	sb.content_margin_bottom = 10.0
-	_panel.add_theme_stylebox_override("panel", sb)
+	# Issue #398: the one dark-card panel family (audit consistency) —
+	# a touch denser than the ledger card but the same radius, border
+	# weight and padding language.
+	_panel.add_theme_stylebox_override("panel", UiStyle.panel(GOLD))
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 4)
 	_panel.add_child(box)
