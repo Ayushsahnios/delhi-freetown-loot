@@ -32,9 +32,12 @@ func setup(player: CharacterBody3D, landmarks: Array,
 		if not KINDS.has(kind):
 			continue
 		var node := _build_mesh(kind)
+		add_child(node)
+		# global_position needs the tree — set it after add_child (the
+		# engine ERROR this caused polluted every check-scene log since
+		# #388 landed).
 		node.global_position = Vector3(
 				float(spots[i]["pos"].x), PICKUP_Y, float(spots[i]["pos"].z))
-		add_child(node)
 		_items.append({"kind": kind, "node": node, "cd": 0.0,
 				"base": Vector2(float(spots[i]["pos"].x),
 						float(spots[i]["pos"].z)),

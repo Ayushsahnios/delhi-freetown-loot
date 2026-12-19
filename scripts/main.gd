@@ -42,6 +42,7 @@ const PromptBus := preload("res://scripts/prompt_bus.gd")
 const HudStars := preload("res://scripts/hud_stars.gd")
 const WeaponsScript := preload("res://scripts/weapons.gd")
 const PickupsScript := preload("res://scripts/pickups.gd")
+const PostOverlayScript := preload("res://scripts/post_overlay.gd")
 const HudWeaponScript := preload("res://scripts/hud_weapon.gd")
 const FoodScript := preload("res://scripts/food.gd")
 const InteriorsScript := preload("res://scripts/interiors.gd")
@@ -99,9 +100,11 @@ const SUN_DUSK := Color(1.0, 0.58, 0.30)
 const SUN_NIGHT := Color(0.50, 0.58, 0.78)
 const AMB_DAY := Color(0.74, 0.72, 0.66)
 const AMB_NIGHT := Color(0.33, 0.31, 0.30)
-const FOG_DAY := 0.0075
+## Issue #392: the noon haze thickens and darkens — dry-season dust,
+## not a cheerful golden filter.
+const FOG_DAY := 0.0092
 const FOG_NIGHT := 0.0014
-const FOG_COL_DAY := Color(0.88, 0.77, 0.58)
+const FOG_COL_DAY := Color(0.80, 0.70, 0.52)
 const FOG_COL_NIGHT := Color(0.12, 0.11, 0.15)
 const ROAD_TINT_DRY := Color(1.0, 1.0, 1.0)
 const ROAD_TINT_WET := Color(0.45, 0.47, 0.58)
@@ -480,10 +483,12 @@ func _build_environment() -> void:
 	# palette, lifted warm shadows via a procedural 1-D grade (no LUT
 	# asset needed). Renderers without color-correction support fall
 	# back to the plain grade gracefully.
+	# Issue #392: earthy base grade — the cheerful primaries die here.
+	# The saturation/contrast are then day-driven in _update_day.
 	env.adjustment_enabled = true
-	env.adjustment_brightness = 1.02
-	env.adjustment_contrast = 1.07
-	env.adjustment_saturation = 0.88
+	env.adjustment_brightness = 1.0
+	env.adjustment_contrast = 1.10
+	env.adjustment_saturation = 0.76
 	## Issue 164: 1-D grade recentered on the art-ref warm look —
 	## shadows lifted toward cool-amber (not blue), highlights pinned
 	## warm-white so noon reads golden rather than neutral.
@@ -808,7 +813,9 @@ func _commit_props() -> void:
 	var crown := SphereMesh.new()
 	crown.radius = 2.1
 	crown.height = 3.4
-	crown.material = MeshTools.shared_material(Color(0.18, 0.49, 0.20))
+	# Issue #392: dusty olive, not toy green — the saturated canopy was
+	# the loudest cartoon tell in the after-capture review.
+	crown.material = MeshTools.shared_material(Color(0.24, 0.36, 0.18))
 	_add_mm(crown, _tree_crown_xfs)
 	# Skyline dressing (issue #129 slice 2): merged prop meshes draw
 	# once per transform like the tree parts above.
@@ -1669,6 +1676,10 @@ func _build_hud() -> void:
 	_route_arrow = RouteArrowScript.new()
 	_route_arrow.setup()
 	layer.add_child(_route_arrow)
+	# Post overlay (issue #392): vignette + grain sit between the world
+	# and the HUD — layer 9, under every control.
+	var post := PostOverlayScript.new()
+	add_child(post)
 	_map_screen = MapScreenScript.new()
 	_map_screen.setup(WORLD, PITCH, ROAD, GRID + 1, _landmarks)
 	_map_screen.waypoint_chosen.connect(_on_waypoint_chosen)
@@ -2747,8 +2758,11 @@ func _update_day(delta: float) -> void:
 	# Amber band around the day/night fold drives the dusk mood (issue 164):
 	# sun, haze and sky all lean into it below.
 	var dusk: float = clampf(1.0 - absf(daylight - 0.5) * 2.0, 0.0, 1.0)
-	sun.light_energy = (0.15 + daylight * 0.85) * (1.0 - _weather.cloud * 0.5)
-	sun.rotation_degrees = Vector3(-30.0 - daylight * 45.0, 40.0, 0.0)
+	# PS2-realism (issue #392): the noon sun rides lower and harder than
+	# a physical noon would — long raking shadows all day, ~1.3x the
+	# punch, the SA look instead of the soft overhead cartoon light.
+	sun.light_energy = (0.28 + daylight * 1.02) * (1.0 - _weather.cloud * 0.5)
+	sun.rotation_degrees = Vector3(-16.0 - daylight * 34.0, 40.0, 0.0)
 	# Night falls: ambient dims toward a warm-neutral fill so shadows sit
 	# cool-amber (never blue), and the shadow map sleeps once the sun stops
 	# casting anything worth drawing.
@@ -2758,6 +2772,10 @@ func _update_day(delta: float) -> void:
 	# Dust haze breathes with the day (issue 132): thick warm haze at
 	# noon, near-clear warm-neutral haze at night so the lamp pools keep
 	# reading amber, and the sun swings golden noon -> amber dusk -> moon.
+	# Per-time grade (issue #392): noon sits earthy and desaturated,
+	# dusk punches contrast, night drains toward sodium-lamp gloom.
+	env.adjustment_saturation = lerpf(0.60, 0.76, daylight)
+	env.adjustment_contrast = 1.10 + dusk * 0.08
 	env.fog_density = lerpf(FOG_NIGHT, FOG_DAY, daylight) + dusk * 0.0018
 	env.fog_light_color = FOG_COL_NIGHT.lerp(FOG_COL_DAY, daylight).lerp(SUN_DUSK, dusk * 0.30)
 	sun.light_color = SUN_NIGHT.lerp(SUN_DAY, daylight).lerp(SUN_DUSK, dusk * 0.6)
@@ -3218,10 +3236,11 @@ func _add_paan_shop(pos: Vector3) -> void:
 					Vector3(side, 0.0, 0.3 if side > 0.0 else -0.25))
 			root.add_child(mi)
 	else:
+		# Issue #392: dusty olive shrubs to match the muted canopy.
 		root.add_child(_static_box(Vector3(0.55, 0.3, 0.4),
-				Color(0.18, 0.5, 0.2), Vector3(1.35, 0.15, 0.3)))
+				Color(0.22, 0.36, 0.19), Vector3(1.35, 0.15, 0.3)))
 		root.add_child(_static_box(Vector3(0.55, 0.3, 0.4),
-				Color(0.16, 0.45, 0.18), Vector3(-1.35, 0.15, -0.25)))
+				Color(0.20, 0.34, 0.17), Vector3(-1.35, 0.15, -0.25)))
 	root.add_child(_static_box(Vector3(0.12, 2.6, 0.12),
 			Color(0.35, 0.22, 0.12), Vector3(1.0, 1.3, -0.5)))
 	root.add_child(_static_box(Vector3(0.12, 2.6, 0.12),
