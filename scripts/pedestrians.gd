@@ -25,6 +25,17 @@ extends Node
 ## Combat hookup (issue #393): every knockdown batch announces itself —
 ## the shove-dare objective counts these.
 signal knocked(count: int)
+## Street barks (issue #395): sparse Hinglish one-liners over the
+## walkers near the player — the crowd talks back. Procedural text,
+## no assets, nobody records anything.
+const BARKS := [
+	"Arre!", "Oye oye!", "Dekh ke chal!", "Chalo chalo!",
+	"Bhai, rasta de!", "Aaram se!", "Horn mat maar!", "Badi jaldi hai!",
+]
+const KNOCK_BARKS := ["Hai rabba!", "Ae baap re!", "Ouch-ouch!", "Gir gaya!"]
+const BARK_CHANCE := 0.02  ## per visible walker per second, near the player
+const BARK_NEAR_M := 12.0
+const BARK_LIFE := 1.4
 
 const Chars := preload("res://scripts/characters.gd")
 const ShadowBlob := preload("res://scripts/shadowblob.gd")
@@ -116,6 +127,7 @@ const MODELS := [
 ]
 
 var _peds: Array[Dictionary] = []
+var _bark_pool: Array = []
 var _player: Node3D = null
 var _rng := RandomNumberGenerator.new()
 var _world := 0.0
@@ -307,6 +319,7 @@ func _physics_process(delta: float) -> void:
 				_place(v)
 	if Input.is_action_just_pressed("horn"):
 		_scatter(_player.global_position)
+	_tick_barks(delta)
 	for v in _peds:
 		if not v.lead and v.pair >= 0:
 			# follower half of a chatting pair (issue #217): mirrors its
@@ -580,6 +593,44 @@ func _pair_snap(v: Dictionary, leader: Dictionary) -> void:
 
 # ---------------------------------------------------------------- panic
 
+func _tick_barks(_delta: float) -> void:
+	## Sparse chatter: the walkers in earshot occasionally say one line —
+	## a billboarded bubble for a beat, then gone. Pooled, capped.
+	if _player == null or _bark_pool.size() >= 3:
+		return
+	for v in _peds:
+		if not bool(v.visible) or v.knock > 0.0:
+			continue
+		var d := Vector2(v.pos.x - _player.global_position.x,
+				v.pos.z - _player.global_position.z).length()
+		if d > BARK_NEAR_M:
+			continue
+		if _rng.randf() < BARK_CHANCE * 60.0 * get_physics_process_delta_time():
+			_bark(v, BARKS[_rng.randi_range(0, BARKS.size() - 1)])
+			return
+
+func _bark(v: Dictionary, text: String) -> void:
+	## One speech bubble: a Label3D riding the walker's head for a
+	## beat, pooled so the street never sprouts more than a few.
+	var label := Label3D.new()
+	label.text = text
+	label.font_size = 22
+	label.outline_size = 8
+	label.outline_modulate = Color(0.04, 0.04, 0.08, 0.9)
+	label.modulate = Color(1.0, 0.96, 0.86)
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.fixed_size = true
+	label.no_depth_test = true
+	label.position = v.pos + Vector3(0.0, 2.05, 0.0)
+	add_child(label)
+	_bark_pool.append(label)
+	var tw := create_tween()
+	tw.tween_interval(BARK_LIFE)
+	tw.tween_property(label, "modulate:a", 0.0, 0.3)
+	tw.tween_callback(func() -> void:
+		_bark_pool.erase(label)
+		label.queue_free())
+
 func _scatter(origin: Vector3, radius: float = SCATTER_RADIUS) -> void:
 	## Horn blast: NPCs within the radius bolt away from the sound.
 	## Hawkers hold their stalls — a vendor does not abandon the wares.
@@ -635,6 +686,9 @@ func knockdown_at(pos: Vector3, radius := GUN_KNOCK_RADIUS) -> int:
 		v.panic = 0.0
 		v.rejoin = 0.0
 		_animate(v)
+		if n == 0 and _bark_pool.size() < 3:
+			_bark(v, KNOCK_BARKS[_rng.randi_range(
+					0, KNOCK_BARKS.size() - 1)])
 		n += 1
 	if n > 0:
 		knocked.emit(n)

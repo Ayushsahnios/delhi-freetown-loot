@@ -94,6 +94,9 @@ func _setup_inputs() -> void:
 	_add_keys("shop_buy_1", [KEY_U])
 	_add_keys("shop_buy_2", [KEY_I])
 	_add_keys("shop_buy_3", [KEY_O])
+	# Weapon reload (issue #395): F6 racks a fresh mag when the pocket
+	# pool still has rounds.
+	_add_keys("reload", [KEY_F6])
 	_add_keys("save", [KEY_F9])
 	_add_keys("pause", [KEY_ESCAPE])
 	# City map (issue #189): full-screen map, custom waypoint, routing

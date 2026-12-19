@@ -2968,6 +2968,13 @@ func _arms_grant(kind: String) -> void:
 			if _weapons != null:
 				_weapons.grant_ammo(kind, 12 if kind == "pistol" else 40)
 
+func _on_peds_knocked(count: int) -> void:
+	## Audio identity (issue #395): a batch of knockdowns within
+	## earshot draws the yelp — one voice per event, never a chorus.
+	if _audio == null or player == null or count <= 0:
+		return
+	_audio.ped_yelp()
+
 func _combat_shake(strength: float) -> void:
 	## Issue #388: recoil kick — a short camera jitter that decays in
 	## _update_camera. Capped so an SMG burst never turns into soup.

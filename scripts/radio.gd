@@ -84,6 +84,29 @@ func set_festival(on: bool) -> void:
 	_id_wavs = [_make_id_dhol(on), _make_id_bansuri(on), _make_id_dhj(on)]
 
 
+## DJ links (issue #395): while a station plays, a break fires every
+## 40-70 s — main plays the station-keyed sting and toasts the line.
+signal dj_line(text: String)
+const DJ_LINES := [
+	"You're locked to the city's own frequency — more music after this.",
+	"Rain or dust, the beat doesn't stop. Stay with us.",
+	"Next one goes out to everyone still hustling — coming right up.",
+	"That was the sound of the street. We'll be back after the break.",
+]
+var _dj_t := 48.0
+
+func _process(delta: float) -> void:
+	## DJ link clock (issue #395): a station break every 40-70 s while
+	## the radio plays.
+	if not _active:
+		return
+	if _dj_t > 0.0:
+		_dj_t -= delta
+		if _dj_t <= 0.0:
+			_dj_t = _rng.randf_range(40.0, 70.0)
+			dj_line.emit(DJ_LINES[_rng.randi_range(
+					0, DJ_LINES.size() - 1)])
+
 func cycle_station() -> String:
 	## Next preset with a smooth cross-fade; returns the HUD label.
 	## The new station announces itself with its ID one-shot (issue #209).
@@ -98,6 +121,10 @@ func cycle_station() -> String:
 
 func label() -> String:
 	return STATION_LABELS[_station]
+
+func station_index() -> int:
+	## Issue #395: the DJ sting is keyed to the live station.
+	return _station
 
 
 func loudness_profile() -> Array:
