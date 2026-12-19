@@ -326,17 +326,12 @@ func _ready() -> void:
 	var screen_shot := ""
 	if toast_text != "" and main.has_method("_show_toast"):
 		main._show_toast(toast_text)
-		# The toast's fade is TIME-based (1.4 s hold + 0.5 s fade); under
-		# software GL a 30-frame wait is ~50 wall-seconds, so the toast
-		# dies long before the capture frame. Kill the tween and pin the
-		# label at full alpha so the capture audits the real styling.
-		var tt: Tween = main.get("_toast_tween")
-		if tt != null and tt.is_valid():
-			tt.kill()
-		var tl: Label = main.get("_toast")
-		if tl != null:
-			tl.visible = true
-			tl.modulate.a = 1.0
+		# The toast's fade is TIME-based (hold + fade in wall-seconds); under
+		# software GL a multi-frame wait outlives it. Pin it mid-life via the
+		# bus's capture hook so the capture audits the real styling.
+		var busp: CanvasLayer = main.get("_prompt_bus")
+		if busp != null and busp.has_method("debug_pin_toast"):
+			busp.debug_pin_toast(toast_text)
 		for i in range(10):
 			await get_tree().process_frame
 		screen_shot = "toast"

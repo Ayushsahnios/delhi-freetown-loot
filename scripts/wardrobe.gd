@@ -119,9 +119,7 @@ var _worn := {}
 var _cursor := {}
 var _browse := false
 
-var _prompt: Label
-var _toast: Label
-var _toast_tween: Tween
+var _bus: CanvasLayer = null
 
 
 func setup(racks: Array[Vector3]) -> void:
@@ -135,11 +133,13 @@ func setup(racks: Array[Vector3]) -> void:
 
 
 func register(p: CharacterBody3D, missions: Node, audio: Node = null,
-		autosave := Callable()) -> void:
+		autosave := Callable(), bus: CanvasLayer = null) -> void:
 	_player = p
 	_missions = missions
 	_audio = audio
 	_autosave = autosave
+	# Issue #398: the tailor prompt rides the bus (audit U1).
+	_bus = bus
 
 
 # ---------------------------------------------------------------- state
@@ -213,13 +213,13 @@ func _process(_delta: float) -> void:
 		return
 	if not _rack_near() or not _player.controls_enabled:
 		_browse = false
-		_prompt.visible = false
+		_retract()
 		return
 	# A running dialogue owns the bottom of the screen (food pattern).
 	for d in get_tree().get_nodes_in_group("dialogue"):
 		if d.is_running():
 			_browse = false
-			_prompt.visible = false
+			_retract()
 			return
 	var id := String(Game.selected_character.get("id", ""))
 	# Payoff looks (issue #264) stay off the rack until their chain
@@ -230,7 +230,7 @@ func _process(_delta: float) -> void:
 			continue
 		looks.append(look)
 	if looks.is_empty():
-		_prompt.visible = false
+		_retract()
 		return
 	var i := int(_cursor.get(id, 0)) % looks.size()
 	if Input.is_action_just_pressed("cycle_outfit"):
@@ -259,16 +259,17 @@ func _process(_delta: float) -> void:
 			_show_toast("%s  ·  worn" % String(look["name"]))
 		else:
 			_show_toast("Already wearing it")
+	var line := ""
 	if worn:
-		_prompt.text = "TAILOR · %s — worn  ·  [Y] next look" \
-				% String(look["name"])
+		line = "TAILOR · %s — worn  ·  [Y] next look" % String(look["name"])
 	elif has:
-		_prompt.text = "TAILOR · %s — owned  ·  [T] wear  ·  [Y] next look" \
+		line = "TAILOR · %s — owned  ·  [T] wear  ·  [Y] next look" \
 				% String(look["name"])
 	else:
-		_prompt.text = "TAILOR · %s Rs %d  ·  [T] buy + wear  ·  [Y] next look" \
+		line = "TAILOR · %s Rs %d  ·  [T] buy + wear  ·  [Y] next look" \
 				% [String(look["name"]), int(look["price"])]
-	_prompt.visible = true
+	if _bus != null and _bus.has_method("post"):
+		_bus.post("wardrobe", line, 20)
 
 
 func _wear(id: String, key: String) -> void:
@@ -347,37 +348,15 @@ func _solid(color: Color) -> StandardMaterial3D:
 
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
-	layer.layer = 12
-	add_child(layer)
-	_prompt = Label.new()
-	_prompt.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_prompt.offset_bottom = -60.0
-	_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_prompt.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	_prompt.add_theme_font_size_override("font_size", 18)
-	_prompt.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
-	_prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_prompt.visible = false
-	layer.add_child(_prompt)
-	_toast = Label.new()
-	_toast.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_toast.offset_bottom = -108.0
-	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	_toast.add_theme_font_size_override("font_size", 20)
-	_toast.add_theme_color_override("font_color", Color(0.55, 1.0, 0.6))
-	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_toast.visible = false
-	layer.add_child(_toast)
+	# Issue #398: the -60/-108 labels are gone — the bus owns the band.
+	pass
 
 
 func _show_toast(text: String) -> void:
-	if _toast_tween != null and _toast_tween.is_valid():
-		_toast_tween.kill()
-	_toast.text = text
-	_toast.visible = true
-	_toast.modulate.a = 1.0
-	_toast_tween = create_tween()
-	_toast_tween.tween_interval(1.4)
-	_toast_tween.tween_property(_toast, "modulate:a", 0.0, 0.5)
-	_toast_tween.tween_callback(func() -> void: _toast.visible = false)
+	if _bus != null and _bus.has_method("say"):
+		_bus.say(text)
+
+func _retract() -> void:
+	if _bus != null and _bus.has_method("retract"):
+		_bus.retract("wardrobe")
+

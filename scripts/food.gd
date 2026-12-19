@@ -45,9 +45,15 @@ var _audio: Node = null
 var _stalls: Array[Dictionary] = []
 var _t := 0.0
 
-var _prompt: Label
-var _toast: Label
-var _toast_tween: Tween
+var _bus: CanvasLayer = null
+
+func _prompt_bus_post(text: String) -> void:
+	if _bus != null and _bus.has_method("post"):
+		_bus.post("food", text, 20)
+
+func _prompt_bus_retract() -> void:
+	if _bus != null and _bus.has_method("retract"):
+		_bus.retract("food")
 var night_f := 0.0
 var rush_f := 0.0
 var rain_demand := 0.0  # 0..1 monsoon chai rush — drives cart surge pricing
@@ -94,11 +100,15 @@ func stall_positions() -> Array[Vector3]:
 
 
 func register(p: CharacterBody3D, health: HealthScript, missions: MissionScript,
-		audio: Node = null) -> void:
+		audio: Node = null, bus: CanvasLayer = null) -> void:
 	_player = p
 	_health = health
 	_missions = missions
 	_audio = audio
+	# Issue #398: the prompt/toast bus owns the bottom band (audit U1) —
+	# the stall prompt posts at shop priority and never overprints the
+	# garage's line again.
+	_bus = bus
 
 
 # ---------------------------------------------------------------- loop
@@ -154,20 +164,19 @@ func _process(delta: float) -> void:
 		return
 	var near := _nearest_stall(_player.global_position)
 	if near == null or not _player.controls_enabled:
-		_prompt.visible = false
+		_prompt_bus_retract()
 		return
 	# A running dialogue owns the bottom of the screen — keep the stall
 	# prompt out of its box (issue #80).
 	for d in get_tree().get_nodes_in_group("dialogue"):
 		if d.is_running():
-			_prompt.visible = false
+			_prompt_bus_retract()
 			return
 	var its: Array = near.get("items", [CHAI, SAMOSA])
 	if its.size() < 2:
 		its = [CHAI, SAMOSA]
-	_prompt.text = "%s Rs %d [Q]  ·  %s Rs %d [R]  ·  stall food is hot%s" % [
-			its[0]["name"], _price(its[0]), its[1]["name"], _price(its[1]), _mood()]
-	_prompt.visible = true
+	_prompt_bus_post("%s Rs %d [Q]  ·  %s Rs %d [R]  ·  stall food is hot%s" % [
+			its[0]["name"], _price(its[0]), its[1]["name"], _price(its[1]), _mood()])
 	if Input.is_action_just_pressed("buy_chai"):
 		_buy(its[0])
 	elif Input.is_action_just_pressed("buy_samosa"):
@@ -211,7 +220,7 @@ func _buy(item: Dictionary) -> void:
 		_audio.purchase_blip()
 	_health.heal(float(item["heal"]))
 	_show_toast("%s  ·  +%d HP  ·  Rs %d" % [item["name"], int(item["heal"]), price])
-	_prompt.visible = false
+	_prompt_bus_retract()
 	bought.emit()
 
 
@@ -350,38 +359,14 @@ func _steam_mat() -> StandardMaterial3D:
 # ---------------------------------------------------------------- UI
 
 func _build_ui() -> void:
-	var layer := CanvasLayer.new()
-	layer.layer = 12
-	add_child(layer)
-	_prompt = Label.new()
-	_prompt.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_prompt.offset_bottom = -84.0
-	_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_prompt.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	_prompt.add_theme_font_size_override("font_size", 18)
-	_prompt.add_theme_color_override("font_color", Color(1.0, 0.87, 0.55))
-	_prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_prompt.visible = false
-	layer.add_child(_prompt)
-	_toast = Label.new()
-	_toast.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_toast.offset_bottom = -132.0
-	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	_toast.add_theme_font_size_override("font_size", 20)
-	_toast.add_theme_color_override("font_color", Color(0.55, 1.0, 0.6))
-	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_toast.visible = false
-	layer.add_child(_toast)
+	pass
+	# Issue #398: the prompt bus (layer 14) owns the bottom band — this
+	# script's own -84/-132 labels are gone (audit U1: the -84 slot
+	# collided with the garage prompt character-for-character).
 
 
 func _show_toast(text: String) -> void:
-	if _toast_tween != null and _toast_tween.is_valid():
-		_toast_tween.kill()
-	_toast.text = text
-	_toast.visible = true
-	_toast.modulate.a = 1.0
-	_toast_tween = create_tween()
-	_toast_tween.tween_interval(1.4)
-	_toast_tween.tween_property(_toast, "modulate:a", 0.0, 0.5)
-	_toast_tween.tween_callback(func() -> void: _toast.visible = false)
+	# Issue #398: the bus's animated toast line replaces this script's
+	# own -132 slot (which collided with the garage toast, audit U1).
+	if _bus != null and _bus.has_method("say"):
+		_bus.say(text)

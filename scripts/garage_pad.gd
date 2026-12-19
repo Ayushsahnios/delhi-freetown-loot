@@ -18,16 +18,17 @@ var _swap: Callable = Callable()
 var _riding_check := Callable()
 var _cursor := 0
 var _on_change := Callable()
-var _prompt: Label = null
-var _toast: Label = null
-var _toast_t := 0.0
+## Issue #398: the prompt/toast bus (audit U1) — the pad's own -84/-132
+## slots collided with the chai stall's. All pad copy posts through it.
+var _bus: CanvasLayer = null
 
 
 func setup(player: CharacterBody3D, missions: Node, garage: Garage,
 		swap: Callable, riding_check: Callable = Callable(),
-		on_change: Callable = Callable()) -> void:
+		on_change: Callable = Callable(), bus: CanvasLayer = null) -> void:
 	_player = player
 	_missions = missions
+	_bus = bus
 	_garage = garage
 	_swap = swap
 	_riding_check = riding_check
@@ -57,20 +58,16 @@ func rollout_heading() -> float:
 func _process(delta: float) -> void:
 	if _player == null or not is_instance_valid(_player):
 		return
-	if _toast_t > 0.0:
-		_toast_t -= delta
-		if _toast_t <= 0.0:
-			_toast.visible = false
 	var flat := _player.global_position * Vector3(1.0, 0.0, 1.0)
 	var pad_flat := global_position * Vector3(1.0, 0.0, 1.0)
 	if flat.distance_to(pad_flat) > REACH:
-		_prompt.visible = false
+		_retract()
 		return
 	# The pad only serves foot traffic — step out of the ride to shop.
 	# The caller's check covers the shared ride/metro state; the parent
 	# probe stays as a belt-and-braces fallback.
 	if (_riding_check.is_valid() and _riding_check.call()) or _riding_now():
-		_prompt.visible = false
+		_retract()
 		return
 	_show_rung()
 	if Input.is_action_just_pressed("garage_next"):
@@ -98,10 +95,16 @@ func _show_rung() -> void:
 		status = "OWNED" if _garage.selected != String(rung["id"]) else "ACTIVE"
 	elif _missions_done() < int(rung["unlock"]):
 		status = "LOCKED · %d missions" % int(rung["unlock"])
-	_prompt.text = "KAALI-PEELI GARAGE · %s — Rs %d  ·  %s  ·  [ ] prev · ] next · G buy/ride\n%s" \
-			% [String(rung["name"]), int(rung["price"]), status,
-			String(rung["blurb"])]
-	_prompt.visible = true
+	# Issue #398 polish: clean key notation ("[ prev · ] next", audit
+	# read the old "[ ] prev · ] next" as a broken bracket pair) and no
+	# orphan separators when the status slot is empty (buyable rungs).
+	var line := "KAALI-PEELI GARAGE · %s — Rs %d" % [String(rung["name"]),
+			int(rung["price"])]
+	if status != "":
+		line += "  ·  " + status
+	line += "  ·  [ / ] browse · G buy/ride\n%s" % String(rung["blurb"])
+	if _bus != null and _bus.has_method("post"):
+		_bus.post("garage", line, 30)
 
 
 func _try_buy() -> void:
@@ -145,9 +148,12 @@ func _missions_done() -> int:
 
 
 func _say(text: String) -> void:
-	_toast.text = text
-	_toast.visible = true
-	_toast_t = 3.2
+	if _bus != null and _bus.has_method("say"):
+		_bus.say(text)
+
+func _retract() -> void:
+	if _bus != null and _bus.has_method("retract"):
+		_bus.retract("garage")
 
 
 # ---------------------------------------------------------------- pad
@@ -221,29 +227,10 @@ func _paint(color: Color) -> StandardMaterial3D:
 # ---------------------------------------------------------------- UI
 
 func _build_ui() -> void:
-	var layer := CanvasLayer.new()
-	layer.layer = 12
-	add_child(layer)
-	_prompt = Label.new()
-	_prompt.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_prompt.offset_bottom = -84.0
-	_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_prompt.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	_prompt.add_theme_font_size_override("font_size", 18)
-	_prompt.add_theme_color_override("font_color", Color(1.0, 0.87, 0.55))
-	_prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_prompt.visible = false
-	layer.add_child(_prompt)
-	_toast = Label.new()
-	_toast.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_toast.offset_bottom = -132.0
-	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	_toast.add_theme_font_size_override("font_size", 20)
-	_toast.add_theme_color_override("font_color", Color(0.7, 1.0, 0.7))
-	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_toast.visible = false
-	layer.add_child(_toast)
+	pass
+	# Issue #398: the pad's prompt/toast labels are gone — the bus owns
+	# the bottom band (audit U1: this script's -84 slot is where the
+	# overprint with the chai prompt lived).
 
 
 func _ensure_actions() -> void:

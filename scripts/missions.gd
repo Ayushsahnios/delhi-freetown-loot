@@ -62,7 +62,12 @@ var _ui: CanvasLayer
 var _dlg: CanvasLayer
 var _obj_hud: Label
 var _toast: Label
+var _banner_tween: Tween
 var _cash_hud: Label
+## Roll-up display value (issue #398 / #391 fold): the counter counts
+## to the new wallet, it never snaps.
+var _cash_shown := 0
+var _cash_tween: Tween
 var _obj_ring: MeshInstance3D = null
 var _obj_beam: MeshInstance3D = null
 var _racers: Array[Dictionary] = []
@@ -134,7 +139,7 @@ func charge_fine(amount: int) -> int:
 	## returns what was actually taken so the HUD message is honest.
 	var taken := mini(maxi(amount, 0), cash)
 	cash -= taken
-	_cash_hud.text = "Rs %d" % cash
+	_post_cash()
 	return taken
 
 
@@ -143,7 +148,7 @@ func spend(amount: int) -> bool:
 	if amount <= 0 or cash < amount:
 		return false
 	cash -= amount
-	_cash_hud.text = "Rs %d" % cash
+	_post_cash()
 	return true
 
 
@@ -158,14 +163,14 @@ func earn(amount: int, source := "finds") -> void:
 		session_fares += 1
 	cash += amount
 	_ledger_add(source, amount)
-	_cash_hud.text = "Rs %d" % cash
+	_post_cash()
 
 
 func set_cash(amount: int) -> void:
 	## Character-switch entry point: swap the visible wallet without
 	## touching mission completion records.
 	cash = maxi(amount, 0)
-	_cash_hud.text = "Rs %d" % cash
+	_post_cash()
 
 
 func day_close(rent: int) -> Dictionary:
@@ -175,7 +180,7 @@ func day_close(rent: int) -> Dictionary:
 	var books := {"sources": ledger.duplicate(), "rent": maxi(rent, 0),
 			"shortfall": maxi(rent - cash, 0), "cash_before": cash}
 	cash = maxi(cash - maxi(rent, 0), 0)
-	_cash_hud.text = "Rs %d" % cash
+	_post_cash()
 	ledger = {}
 	return books
 
@@ -218,7 +223,7 @@ func restore(saved_cash: int, saved_completed: Dictionary) -> void:
 	## Repeatable missions stay at their markers; any one-shot mission
 	## completed in a past session stays done and hidden.
 	cash = maxi(saved_cash, 0)
-	_cash_hud.text = "Rs %d" % cash
+	_post_cash()
 	completed = {}
 	for key in saved_completed:
 		completed[String(key)] = maxi(int(saved_completed[key]), 0)
@@ -569,12 +574,62 @@ func _build_defs() -> void:
 
 # ---------------------------------------------------------------- loop
 
+func _banner(text: String, col: Color, hold: float) -> void:
+	## Issue #398: the mission-moment banner (JOB/COMPLETE/FAILED) gets
+	## the one entry animation — fade + settle from 1.12x — and the exit
+	## rides the existing _toast_t countdown. Colors stay per-beat.
+	if _banner_tween != null and _banner_tween.is_valid():
+		_banner_tween.kill()
+	_toast.add_theme_color_override("font_color", col)
+	_toast.text = text
+	_toast.pivot_offset = _toast.size / 2.0
+	_toast.visible = true
+	_toast.modulate.a = 0.0
+	_toast.scale = Vector2(1.12, 1.12)
+	_banner_tween = create_tween()
+	_banner_tween.set_parallel(true)
+	_banner_tween.tween_property(_toast, "modulate:a", 1.0, 0.15)
+	_banner_tween.tween_property(_toast, "scale", Vector2.ONE, 0.2) \
+			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_toast_t = hold
+
+func _banner_fade() -> void:
+	if _banner_tween != null and _banner_tween.is_valid():
+		_banner_tween.kill()
+	_banner_tween = create_tween()
+	_banner_tween.tween_property(_toast, "modulate:a", 0.0, 0.35)
+	_banner_tween.tween_callback(func() -> void: _toast.visible = false)
+
+func _post_cash() -> void:
+	## Issue #398 / #391 fold: the wallet counter rolls to its new value
+	## (0.6 s count-up) and flashes — green climbing, red draining — so
+	## money in/out reads at a glance like the SA counter it imitates.
+	if _cash_hud == null:
+		return
+	if _cash_tween != null and _cash_tween.is_valid():
+		_cash_tween.kill()
+	var from := _cash_shown
+	var to := cash
+	if from == to:
+		_cash_hud.text = "Rs %d" % to
+		return
+	_cash_shown = to
+	var col := Color(0.45, 1.0, 0.55) if to > from else Color(1.0, 0.4, 0.35)
+	_cash_hud.add_theme_color_override("font_color", col)
+	_cash_tween = create_tween()
+	_cash_tween.tween_method(
+			func(v: float) -> void:
+				_cash_hud.text = "Rs %d" % int(round(v)),
+			from, to, 0.6)
+	_cash_tween.tween_callback(func() -> void:
+			_cash_hud.add_theme_color_override("font_color", UiStyle.MINT))
+
 func _process(delta: float) -> void:
 	_t += delta
 	if _toast_t > 0.0:
 		_toast_t = maxf(_toast_t - delta, 0.0)
 		if _toast_t <= 0.0:
-			_toast.visible = false
+			_banner_fade()
 	for def in _defs:
 		var id := String(def["id"])
 		var g: Dictionary = _givers[id]
@@ -599,10 +654,7 @@ func _process(delta: float) -> void:
 					# else on the marker gets a pointed hint instead.
 					if _legend_hint_cd <= 0.0:
 						_legend_hint_cd = 6.0
-						_toast.add_theme_color_override("font_color", Color(1.0, 0.72, 0.20))
-						_toast.text = "THE FINALE WAITS FOR %s  ·  TAB SWITCH" % String(LEGEND_NAMES.get(String(def["requires"]), String(def["requires"]))).to_upper()
-						_toast.visible = true
-						_toast_t = 2.2
+						_banner("THE FINALE WAITS FOR %s  ·  TAB SWITCH" % String(LEGEND_NAMES.get(String(def["requires"]), String(def["requires"]))).to_upper(), Color(1.0, 0.72, 0.20), 2.2)
 				elif near and _active.is_empty() and _offer_def.is_empty() and not _dlg.is_running():
 					_states[id] = "offered"
 					_offer_def = def
@@ -695,25 +747,21 @@ func _start_mission(def: Dictionary) -> void:
 		_spawn_thief(def)
 	_spawn_objective(def["objs"][0])
 	_obj_hud.visible = true
-	_toast.add_theme_color_override("font_color", Color(1.0, 0.86, 0.3))
-	_toast.text = "JOB — %s" % String(def["title"]).to_upper()
-	_toast.visible = true
-	_toast_t = 1.6
+	_banner("JOB — %s" % String(def["title"]).to_upper(), Color(1.0, 0.86, 0.3), 1.6)
 
 
 func _advance_stage(objs: Array, stage: int) -> void:
 	_active["stage"] = stage + 1
 	_spawn_objective(objs[stage + 1])
-	_toast.add_theme_color_override("font_color", Color(0.45, 1.0, 0.55))
+	var banner_txt := ""
 	if _active["def"].has("race"):
-		_toast.text = "CHECKPOINT %d/%d" % [stage + 1, objs.size() - 1]
+		banner_txt = "CHECKPOINT %d/%d" % [stage + 1, objs.size() - 1]
 	else:
 		var verb := "DELIVERED"
 		if String(objs[stage].get("kind", "")) == "pickup":
 			verb = "PICKED UP"
-		_toast.text = "%s  ·  %d of %d %s" % [verb, stage + 1, objs.size(), String(_active["def"].get("unit", "stops"))]
-	_toast.visible = true
-	_toast_t = 1.2
+		banner_txt = "%s  ·  %d of %d %s" % [verb, stage + 1, objs.size(), String(_active["def"].get("unit", "stops"))]
+	_banner(banner_txt, Color(0.45, 1.0, 0.55), 1.2)
 
 
 func _complete_mission() -> void:
@@ -731,15 +779,12 @@ func _complete_mission() -> void:
 				break
 	cash += reward
 	_ledger_add("missions", reward)
-	_cash_hud.text = "Rs %d" % cash
+	_post_cash()
 	var id := String(def["id"])
 	completed[id] = int(completed.get(id, 0)) + 1
 	session_missions += 1
 	session_earned += reward
-	_toast.add_theme_color_override("font_color", Color(0.45, 1.0, 0.55))
-	_toast.text = "MISSION COMPLETE  ·  + Rs %d%s" % [reward, tier_note]
-	_toast.visible = true
-	_toast_t = 2.5
+	_banner("MISSION COMPLETE  ·  + Rs %d%s" % [reward, tier_note], Color(0.45, 1.0, 0.55), 2.5)
 	mission_completed.emit(String(def["title"]), reward)
 	if def.has("payoff"):
 		## Legend finale (issue #264): the closing step of each chain
@@ -760,10 +805,7 @@ func _complete_mission() -> void:
 
 func _fail_mission(reason: String) -> void:
 	var def: Dictionary = _active["def"]
-	_toast.add_theme_color_override("font_color", Color(1.0, 0.35, 0.3))
-	_toast.text = "MISSION FAILED  ·  %s" % reason
-	_toast.visible = true
-	_toast_t = 2.5
+	_banner("MISSION FAILED  ·  %s" % reason, Color(1.0, 0.35, 0.3), 2.5)
 	mission_failed.emit(String(def["title"]))
 	_end_mission(def)
 
@@ -817,7 +859,11 @@ func _spawn_giver(def: Dictionary) -> void:
 		label = Label3D.new()
 		label.text = "START HERE"
 		label.font_size = 44
-		label.outline_size = 12
+		label.outline_size = 14
+		# Issue #398 (audit U7): explicit dark rim — the default
+		# outline_modulate washes toward the text tint at noon and the
+		# tag dissolves into pale sky.
+		label.outline_modulate = Color(0.04, 0.04, 0.08, 0.95)
 		label.modulate = Color(1.0, 0.92, 0.45)
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		label.fixed_size = true
@@ -1093,9 +1139,17 @@ func _build_ui() -> void:
 	add_child(_ui)
 
 	_cash_hud = Label.new()
-	_cash_hud.position = Vector2(1004, 46)
+	# Issue #398 (audit U4/U14): right-anchored under the wanted stars,
+	# right-aligned with them, outlined so noon skies can't eat it.
+	_cash_hud.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_cash_hud.offset_left = -140.0
+	_cash_hud.offset_top = 48.0
+	_cash_hud.offset_right = -16.0
+	_cash_hud.offset_bottom = 74.0
+	_cash_hud.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_cash_hud.add_theme_font_size_override("font_size", 18)
-	_cash_hud.add_theme_color_override("font_color", Color(0.75, 1.0, 0.8))
+	_cash_hud.add_theme_color_override("font_color", UiStyle.MINT)
+	UiStyle.outline(_cash_hud, 6)
 	_cash_hud.text = "Rs 0"
 	_ui.add_child(_cash_hud)
 
@@ -1106,6 +1160,7 @@ func _build_ui() -> void:
 	_obj_hud.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	_obj_hud.add_theme_font_size_override("font_size", 20)
 	_obj_hud.add_theme_color_override("font_color", Color(1.0, 0.86, 0.3))
+	UiStyle.outline(_obj_hud, 4)
 	_obj_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_obj_hud.visible = false
 	_ui.add_child(_obj_hud)
@@ -1114,7 +1169,8 @@ func _build_ui() -> void:
 	_toast.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_toast.add_theme_font_size_override("font_size", 32)
+	_toast.add_theme_font_size_override("font_size", UiStyle.PT_BANNER)
+	UiStyle.outline(_toast, 6)
 	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_toast.visible = false
 	_ui.add_child(_toast)

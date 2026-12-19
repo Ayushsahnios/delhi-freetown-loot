@@ -93,9 +93,9 @@ var _books := Vector3.ZERO
 var _shelves: Array[Vector3] = []
 var _browse_i := 0
 var _inside := false
-var _prompt: Label
-var _toast: Label
-var _toast_tween: Tween
+## Issue #398: the prompt/toast bus (audit U1) — the kirana browse
+## prompt posts at the bottom of the priority ladder.
+var _bus: CanvasLayer = null
 
 
 static func build(world: float, pitch: float, road_w: float) -> Node3D:
@@ -459,11 +459,12 @@ func paan_shop_position() -> Vector3:
 	return _paan
 
 
-func register(p: Node3D, audio: Node) -> void:
+func register(p: Node3D, audio: Node, bus: CanvasLayer = null) -> void:
 	## Live-game nodes: the doorway checks need the walker, the chime
 	## needs the audio bus.
 	_player = p
 	_audio = audio
+	_bus = bus
 
 
 func _process(_delta: float) -> void:
@@ -497,11 +498,9 @@ func _at_any_door(p: Vector3) -> bool:
 func _tick_browse(p: Vector3) -> void:
 	## Pavement browsing (issue #206): near a shelf rack, [Q] or [R]
 	## pulls the next spine — flavor only, no paisa, no HP.
-	if _prompt == null:
-		return
 	var walker := _player as CharacterBody3D
 	if walker != null and not walker.controls_enabled:
-		_prompt.visible = false
+		_retract()
 		return
 	var near := false
 	for shelf in _shelves:
@@ -509,15 +508,15 @@ func _tick_browse(p: Vector3) -> void:
 			near = true
 			break
 	if not near:
-		_prompt.visible = false
+		_retract()
 		return
 	# A running dialogue owns the bottom of the screen (issue #80).
 	for d in get_tree().get_nodes_in_group("dialogue"):
 		if d.is_running():
-			_prompt.visible = false
+			_retract()
 			return
-	_prompt.text = "browse shelves [Q]  ·  next spine [R]  ·  all free to read"
-	_prompt.visible = true
+	if _bus != null and _bus.has_method("post"):
+		_bus.post("kirana", "browse shelves [Q]  ·  next spine [R]  ·  all free to read", 15)
 	if Input.is_action_just_pressed("buy_chai") \
 			or Input.is_action_just_pressed("buy_samosa"):
 		_browse_i = (_browse_i + 1) % BROWSE_LINES.size()
@@ -527,43 +526,18 @@ func _tick_browse(p: Vector3) -> void:
 # ---------------------------------------------------------------- UI
 
 func _build_ui() -> void:
-	## Same prompt/toast pattern as the food economy, kept separate so
-	## browsing never fights the stall menus for the same label.
-	var layer := CanvasLayer.new()
-	layer.layer = 12
-	add_child(layer)
-	_prompt = Label.new()
-	_prompt.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_prompt.offset_bottom = -108.0
-	_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_prompt.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	_prompt.add_theme_font_size_override("font_size", 18)
-	_prompt.add_theme_color_override("font_color", Color(0.75, 0.88, 1.0))
-	_prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_prompt.visible = false
-	layer.add_child(_prompt)
-	_toast = Label.new()
-	_toast.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_toast.offset_bottom = -156.0
-	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_toast.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	_toast.add_theme_font_size_override("font_size", 19)
-	_toast.add_theme_color_override("font_color", Color(0.85, 0.95, 1.0))
-	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_toast.visible = false
-	layer.add_child(_toast)
+	pass
+	# Issue #398: the -108/-156 labels are gone — the bus owns the band
+	# (audit U1: three scripts already fought over these offsets).
 
 
 func _show_toast(text: String) -> void:
-	if _toast_tween != null and _toast_tween.is_valid():
-		_toast_tween.kill()
-	_toast.text = text
-	_toast.visible = true
-	_toast.modulate.a = 1.0
-	_toast_tween = create_tween()
-	_toast_tween.tween_interval(1.8)
-	_toast_tween.tween_property(_toast, "modulate:a", 0.0, 0.5)
-	_toast_tween.tween_callback(func() -> void: _toast.visible = false)
+	if _bus != null and _bus.has_method("say"):
+		_bus.say(text)
+
+func _retract() -> void:
+	if _bus != null and _bus.has_method("retract"):
+		_bus.retract("kirana")
 
 
 func _npc(model_path: String, seed: int, female: bool, height: float,

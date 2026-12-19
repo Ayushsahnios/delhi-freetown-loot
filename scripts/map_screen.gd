@@ -194,10 +194,14 @@ func _draw() -> void:
 			1.5, true)
 	draw_string(ThemeDB.fallback_font, Vector2(0.0, 30.0),
 			"DELHI — CITY MAP", HORIZONTAL_ALIGNMENT_CENTER, size.x, 22, INK)
-	draw_string(ThemeDB.fallback_font, Vector2(0.0, size.y - 12.0),
+	draw_string(ThemeDB.fallback_font, Vector2(0.0, size.y - 10.0),
 			"Click — set waypoint · click pin — clear · M / Esc — close",
-			HORIZONTAL_ALIGNMENT_CENTER, size.x, 13,
+			HORIZONTAL_ALIGNMENT_CENTER, size.x, 12,
 			Color(0.9, 0.87, 0.75, 0.85))
+	# Issue #398 (audit U9): the reserved LEGEND_BAND finally carries a
+	# blip legend — swatch + label pairs centered under the panel, the
+	# same colors the map and radar draw.
+	_draw_legend(Vector2(0.0, size.y - LEGEND_BAND - 12.0))
 
 
 func _initials(name: String) -> String:
@@ -206,3 +210,54 @@ func _initials(name: String) -> String:
 		if word.length() > 0:
 			out += word[0]
 	return out
+
+
+func _draw_legend(row_origin: Vector2) -> void:
+	## One centered row: swatch glyph + label, INK on the world dim, in
+	## the fixed order mission / waypoint / police / roadblock / spots /
+	## you. Swatches reuse the map's own draw calls so the legend and
+	## the map can never disagree.
+	var items := [
+		["mission", MISSION_COLOR],
+		["waypoint", WAYPOINT_COLOR],
+		["police", Color(0.95, 0.25, 0.2)],
+		["roadblock", Color(1.0, 0.72, 0.15)],
+		["spots", Color(0.55, 0.85, 1.0)],
+		["you", PLAYER_FILL],
+	]
+	var cell := 148.0
+	var total := cell * float(items.size())
+	var x := (size.x - total) / 2.0
+	for it in items:
+		var center := Vector2(x + 14.0, row_origin.y + 8.0)
+		var label := String(it[0])
+		match label:
+			"waypoint":
+				var d := PackedVector2Array([
+						center + Vector2(0.0, -6.0),
+						center + Vector2(5.0, 0.0),
+						center + Vector2(0.0, 6.0),
+						center + Vector2(-5.0, 0.0)])
+				draw_colored_polygon(d, WAYPOINT_COLOR)
+				draw_polyline(PackedVector2Array([d[0], d[1], d[2], d[3], d[0]]),
+						Color(0.0, 0.0, 0.0, 0.6), 1.2, true)
+			"roadblock":
+				draw_line(center + Vector2(-5.0, 0.0),
+						center + Vector2(5.0, 0.0),
+						Color(1.0, 0.72, 0.15), 4.0, true)
+			"you":
+				var tip := center + Vector2(0.0, -7.0)
+				var right := center + Vector2(5.0, 5.0)
+				var left := center + Vector2(-5.0, 5.0)
+				draw_colored_polygon(PackedVector2Array([tip, right, left]),
+						PLAYER_FILL)
+				draw_polyline(PackedVector2Array([tip, right, left, tip]),
+						PLAYER_EDGE, 1.2, true)
+			_:
+				draw_circle(center, 4.5, it[1])
+				draw_arc(center, 6.0, 0.0, TAU, 12,
+						Color(0.0, 0.0, 0.0, 0.6), 1.2, true)
+		draw_string(ThemeDB.fallback_font,
+				Vector2(x + 26.0, row_origin.y + 13.0), label,
+				HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, INK)
+		x += cell
