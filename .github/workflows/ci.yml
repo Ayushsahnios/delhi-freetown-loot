@@ -65,6 +65,12 @@ jobs:
           timeout 240 godot --headless --path . res://scenes/combat_check.tscn 2>&1 | tee /tmp/combat.log
           grep -q "COMBAT-RESULT: PASS" /tmp/combat.log
 
+      - name: OSM extract gate (issue 346, phase 1)
+        run: |
+          set -o pipefail
+          timeout 120 godot --headless --path . res://scenes/osm_check.tscn 2>&1 | tee /tmp/osm.log
+          grep -q "OSM-RESULT: PASS" /tmp/osm.log
+
       - name: Economy loop gate (issue 394)
         run: |
           set -o pipefail

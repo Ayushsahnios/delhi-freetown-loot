@@ -167,3 +167,11 @@ v0.2 Streets Alive (traffic AI, pedestrians, minimap, audio) →
 v0.3 Wanted (police, heat) → v0.4 Paisa (missions, economy) →
 v0.5 Kahani (three story arcs, character switching) →
 v1.0 (Chandni Chowk, monsoon, radio). Full plan: [PLAN.md](PLAN.md)
+
+## Map data attribution
+
+Street geometry for the flagship districts (Connaught Place's circles,
+Chandni Chowk's galis, the Rajpath axis) is derived from
+© OpenStreetMap contributors, available under the
+[ODbL 1.0 license](https://opendatacommons.org/licenses/odbl/). The
+offline extract lives at `data/osm_streets.json`.

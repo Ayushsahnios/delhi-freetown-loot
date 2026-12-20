@@ -8,6 +8,7 @@ generated procedurally by this project's own code.
 |---|---|---|---|
 | Rigged pedestrian meshes (`male_rigged.glb`, `female_a.glb` … `female_d.glb`) | `assets/characters/` | CC0 1.0 Universal | "Animated Men" / "Animated Women" packs (Feb 2019) by Quaternius |
 | Model-swap candidate humans (`quat_men_*.glb`, `quat_women_*.glb`) | `assets/characters/candidates/` | CC0 1.0 Universal | "Modular Men" / "Modular Women" packs by Quaternius (pre-QAL CC0, verified 2026-11-03; see folder `LICENSE.txt`) |
+| Real street geometry extract (`data/osm_streets.json`) | `data/` | ODbL 1.0 | © OpenStreetMap contributors — extracted 2026-12-19 from the district set (Connaught Place, Chandni Chowk, Rajpath); see [openstreetmap.org/copyright](https://openstreetmap.org/copyright) |
 | Street/shop furniture props (`Table.obj`, `Chair.obj`, `Stool.obj`, `Vase.obj`, `Plant.obj`, `BookCase.obj`, `BookCaseBooks.obj`, `ChairCushioned.obj`) | `assets/props/furniture/` | CC0 1.0 Universal | "Furniture Pack - Oct 2017" by Quaternius (pre-QAL CC0, verified 2026-11-04; see folder `LICENSE.txt`) |
 | Market produce crates + chai props (`crate*.gltf`/`.bin`, `plate_small`/`bowl_small`/`pot_large` + `restaurantbits_texture.png`) | `assets/props/marketgoods/` | CC0 1.0 Universal | "KayKit: Restaurant Bits (1.0)" by Kay Lousberg (verified 2026-11-06; see folder `LICENSE.txt`) |
 | Noto Sans Devanagari Bold (UI font) | `assets/fonts/` | SIL Open Font License 1.1 | Google Fonts |
