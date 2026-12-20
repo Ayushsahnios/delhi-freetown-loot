@@ -94,6 +94,7 @@ func _build() -> void:
 	_heading("ART & SOUND")
 	_line("The city is built by code: streets, vehicles, props,", INK, 15)
 	_line("weather, sound and songs — procedural and CC0.", INK, 15)
+	_line("Street geometry (c) OpenStreetMap contributors, ODbL.", DIM_INK, 13)
 	_line("Humans & some props: vetted CC0/OFL packs —", DIM_INK, 13)
 	_line("Quaternius character packs (CC0), Noto Devanagari (OFL).", DIM_INK, 13)
 	_line("Full asset register: LICENSES.md in the repo.", DIM_INK, 13)
