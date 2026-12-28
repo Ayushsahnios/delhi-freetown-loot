@@ -183,6 +183,18 @@ static func _seat_side(ways: Array, wi: int, at: Vector2,
 	c2: Vector2, out: Array) -> void:
 	var fwd := Vector2(-tangent.y, tangent.x) * side
 	var pos2 := at + fwd * half
+	# Own-way bend check (issue #419, CI osm gate): the offset is
+	# perpendicular to THIS segment, but where the street curves the
+	# polyline's other segments swing toward the seat and it lands
+	# back inside the roadway (the real Chandni Chowk centreline has
+	# a gentle S-bend). The seat's own segment never trips this: its
+	# distance is half, which exceeds hw + 0.1 by construction, so a
+	# full own-polyline sweep at the gate tolerance drops only true
+	# bend cases — the seat simply does not fit there, skip it.
+	var own_hw: float = WIDTHS.get(
+		String(ways[wi]["cls"]), 3.0) / 2.0
+	if _near_poly(pos2, ways[wi]["pts"], own_hw + 0.1):
+		return
 	for oj in ways.size():
 		if oj == wi:
 			continue
