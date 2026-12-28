@@ -25,6 +25,7 @@ var _pitch := 0.0
 var _road_w := 0.0
 var _roads := 0
 var _landmarks: Array = []
+var _rings: Array = []
 var _center := Vector2.ZERO
 var _scale := 1.0
 var _pos := Vector3.ZERO
@@ -51,6 +52,12 @@ func setup(world_size: float, pitch: float, road_width: float, road_count: int,
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	visible = false
 
+
+func set_rings(rings: Array) -> void:
+	## OSM district rings (issue #346 phase 2): the CP circles draw
+	## with the grid so the map reads the ring plaza, not dead space.
+	_rings = rings
+	queue_redraw()
 
 func track(p: Vector3, heading: float) -> void:
 	## Called by Main every frame with the on-foot player or the driven auto.
@@ -108,6 +115,16 @@ func _draw() -> void:
 		if absf(x_off) <= VIEW_RADIUS + _road_w:
 			_seg(Vector2(x_off, -_world / 2.0 - _pos.z),
 					Vector2(x_off, _world / 2.0 - _pos.z))
+	# OSM district rings (issue #346 phase 2): the CP circles draw
+	# with the grid so the plaza reads on the minimap.
+	for rg in _rings:
+		var rc := Vector2(float(rg["c"].x) - _pos.x,
+				float(rg["c"].y) - _pos.z)
+		if rc.length() - float(rg["r"]) * _scale > SIZE:
+			continue
+		var lp := _center + rc.rotated(_heading) * _scale
+		draw_arc(lp, float(rg["r"]) * _scale, 0.0, TAU, 40,
+				ROAD_COLOR, 1.0, true)
 	for i in range(_landmarks.size()):
 		var lm: Dictionary = _landmarks[i]
 		var col := LM_COLORS[i % LM_COLORS.size()]

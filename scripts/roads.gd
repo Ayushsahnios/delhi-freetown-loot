@@ -386,11 +386,14 @@ func _wall_x(b: Dictionary, z0: float, z1: float, x: float, y0: float,
 
 
 static func build(world: float, pitch: float, road_w: float, count: int,
-		asphalt_mat: StandardMaterial3D) -> MeshInstance3D:
+		asphalt_mat: StandardMaterial3D, masks: Array = []) -> MeshInstance3D:
 	## The whole road network: asphalt strips segmented around intersection
 	## tiles, sidewalk bands with curb faces, corner pads and zebra
 	## crossings — plus pothole/patch/puddle decals along every span —
-	## merged into one six-surface mesh.
+	## merged into one six-surface mesh. OSM district carve-out (issue
+	## #346 phase 2): `masks` circles (osm_city.gd) subtract their plaza
+	## from the grid — spans clip, crossings inside drop out, and the
+	## ring geometry takes the space instead.
 	var r := new()
 	var hw := road_w / 2.0
 	var sw := WALK_TILE
@@ -421,8 +424,8 @@ static func build(world: float, pitch: float, road_w: float, count: int,
 					spans.append(Vector2(prev, c - hw))
 				prev = c + hw
 			if edge - prev > 0.05:
-				spans.append(Vector2(prev, edge))
-			for spn: Vector2 in spans:
+					spans.append(Vector2(prev, edge))
+			for spn: Vector2 in r._clip(spans, rc, along_x, masks):
 				var a := spn.x
 				var bnd := spn.y
 				var wa := a + (sw if a > -edge else 0.0)
@@ -455,6 +458,10 @@ static func build(world: float, pitch: float, road_w: float, count: int,
 	# Intersection tiles, corner pads and zebra crossings.
 	for cx: float in cross:
 		for cz: float in cross:
+			# OSM plaza (issue #346 phase 2): crossings inside a mask
+			# circle belong to the ring district, not the grid.
+			if r._masked(cx, cz, masks, hw):
+				continue
 			# v mapped into a dash-free band so paint never crosses junctions.
 			r._quad_up(asphalt, cx - hw, cz - hw, cx + hw, cz + hw, ROAD_Y,
 					cx / TILE_U, 0.06, cx / TILE_U, 0.44)
@@ -558,6 +565,49 @@ func _decal_span(pot: Dictionary, patch: Dictionary, puddle: Dictionary,
 						0.0, 0.0, 1.0, 1.0)
 		t += 6.5 + s1 * 4.5
 		k += 1
+
+
+func _clip(spans: Array[Vector2], rc: float, along_x: bool,
+		masks: Array) -> Array[Vector2]:
+	## Subtract every mask circle from the span list — 1-D along the
+	## road axis, clipping the centreline (quads only ever land outside
+	## the mask, so nothing overlaps the ring geometry).
+	if masks.is_empty():
+		return spans
+	var out: Array[Vector2] = []
+	for spn in spans:
+		var ivs: Array[Vector2] = [spn]
+		for m in masks:
+			var c: Vector2 = m["c"]
+			var r: float = float(m["r"])
+			var dz := absf(rc - (c.y if along_x else c.x))
+			if dz >= r:
+				continue
+			var half := sqrt(r * r - dz * dz)
+			var ac := c.x if along_x else c.y
+			var lo := ac - half
+			var hi := ac + half
+			var nxt: Array[Vector2] = []
+			for iv in ivs:
+				if hi <= iv.x or lo >= iv.y:
+					nxt.append(iv)
+					continue
+				if iv.x < lo - 0.05:
+					nxt.append(Vector2(iv.x, minf(lo, iv.y)))
+				if iv.y > hi + 0.05:
+					nxt.append(Vector2(maxf(hi, iv.x), iv.y))
+			ivs = nxt
+		out.append_array(ivs)
+	return out
+
+
+func _masked(x: float, z: float, masks: Array, pad: float) -> bool:
+	## True when a point sits inside a mask circle (plus pad).
+	for m in masks:
+		var c: Vector2 = m["c"]
+		if Vector2(x - c.x, z - c.y).length() < float(m["r"]) + pad:
+			return true
+	return false
 
 
 func _surface(am: ArrayMesh, b: Dictionary, mat: Material) -> void:

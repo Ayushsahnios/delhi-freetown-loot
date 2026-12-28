@@ -86,6 +86,12 @@ const JAM_NAMES := [
 ## the plain commute rhythm); --jam-now still fires for the gate.
 var jams_enabled := true
 
+## OSM plaza carve-out (issue #346 phase 2): circles where the ring
+## district replaced the grid — set by main.gd before setup(). Traffic
+## never spawns, jams or stages events on a carved line: those roads
+## dead-end at the ring geometry.
+static var no_go: Array = []
+
 var _vehicles: Array[Dictionary] = []
 var _player: Node3D = null
 var _rng := RandomNumberGenerator.new()
@@ -202,10 +208,27 @@ func set_speed_bumps(bumps: Array) -> void:
 	_bumps = bumps
 
 
+func _line_ok(road: float, along_z: bool) -> bool:
+	## A grid line is drivable when it misses every no-go circle on
+	## its own axis (margin 2 m for the span-clip seam).
+	for m in no_go:
+		var c: Vector2 = m["c"]
+		var r: float = float(m["r"]) + 2.0
+		if absf(road - (c.x if along_z else c.y)) < r:
+			return false
+	return true
+
+
 func _spawn(roll_in := false) -> Dictionary:
 	var along_z := _rng.randf() < 0.5
 	var road_i := _rng.randi_range(0, _roads - 1)
 	var road := -_world / 2.0 + road_i * _pitch - (_pitch - _road_w) / 2.0
+	# OSM plaza (issue #346 phase 2): carved lines never carry traffic.
+	for _try in 12:
+		if _line_ok(road, along_z):
+			break
+		road_i = _rng.randi_range(0, _roads - 1)
+		road = -_world / 2.0 + road_i * _pitch - (_pitch - _road_w) / 2.0
 	# Jam roll-in (issue #348): while one arterial is gridlocked, new
 	# traffic joins THAT street so the density spike reads on one road.
 	if not _jam.is_empty():
@@ -486,6 +509,13 @@ func _spawn_ambulance() -> void:
 	var along_z := _rng.randf() < 0.5
 	var road_i := _rng.randi_range(0, _roads - 1)
 	var road := -_world / 2.0 + road_i * _pitch - (_pitch - _road_w) / 2.0
+	# OSM plaza (issue #346 phase 2): the sweep stays on real grid
+	# asphalt, never a carved CP line.
+	for _try in 12:
+		if _line_ok(road, along_z):
+			break
+		road_i = _rng.randi_range(0, _roads - 1)
+		road = -_world / 2.0 + road_i * _pitch - (_pitch - _road_w) / 2.0
 	var dir := 1 if _rng.randf() < 0.5 else -1
 	var edge := _world / 2.0 + WRAP_MARGIN
 	_amb = Ambulance.new()
@@ -511,6 +541,13 @@ func _spawn_breakdown() -> void:
 	var along_z := _rng.randf() < 0.5
 	var road_i := _rng.randi_range(0, _roads - 1)
 	var road := -_world / 2.0 + road_i * _pitch - (_pitch - _road_w) / 2.0
+	# OSM plaza (issue #346 phase 2): dead vehicles park at a real
+	# kerb, not on the CP ring plaza.
+	for _try in 12:
+		if _line_ok(road, along_z):
+			break
+		road_i = _rng.randi_range(0, _roads - 1)
+		road = -_world / 2.0 + road_i * _pitch - (_pitch - _road_w) / 2.0
 	var dir := 1 if _rng.randf() < 0.5 else -1
 	# Roll in from a little inside either end of the road so the
 	# pull-in has ~12 m of run to stop in.
@@ -559,6 +596,13 @@ func _start_jam() -> void:
 		road_i = clampi(roundi((want + _world / 2.0) / _pitch),
 				0, _roads - 1)
 	var road := -_world / 2.0 + road_i * _pitch - (_pitch - _road_w) / 2.0
+	# OSM plaza (issue #346 phase 2): gridlock never lands on a carved
+	# CP line — the queue would spill onto the ring plaza.
+	for _try in 12:
+		if _line_ok(road, along_z):
+			break
+		road_i = _rng.randi_range(0, _roads - 1)
+		road = -_world / 2.0 + road_i * _pitch - (_pitch - _road_w) / 2.0
 	var tag: String = JAM_NAMES[_rng.randi_range(0, JAM_NAMES.size() - 1)]
 	_jam = {"name": tag, "along_z": along_z, "road_i": road_i,
 			"road": road, "left": _rng.randf_range(JAM_DUR.x, JAM_DUR.y)}

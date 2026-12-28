@@ -58,6 +58,7 @@ const CreditsScript := preload("res://scripts/credits.gd")
 const StatsPageScript := preload("res://scripts/stats_page.gd")
 const MeshTools := preload("res://scripts/meshtools.gd")
 const RoadsScript := preload("res://scripts/roads.gd")
+const OsmCityScript := preload("res://scripts/osm_city.gd")
 const FurnitureScript := preload("res://scripts/street_furniture.gd")
 const DressingScript := preload("res://scripts/delhi_dressing.gd")
 const CityDressingScript := preload("res://scripts/city_dressing.gd")
@@ -138,6 +139,7 @@ var _garage := Garage.new()
 var _garage_pad: Node3D = null
 var _autos: Array[CharacterBody3D] = []
 var _speed_bumps: Array = []
+var _cp_masks: Array = []
 var _rng := RandomNumberGenerator.new()
 var _playing := false
 var _traffic: Node
@@ -582,7 +584,16 @@ func _build_city() -> void:
 	# and zebra crossings (one merged mesh); one shared asphalt material so
 	# the whole network still darkens as rain soaks in
 	_road_mat = RoadsScript.make_asphalt_material()
-	add_child(RoadsScript.build(WORLD, PITCH, ROAD, GRID + 1, _road_mat))
+	# OSM CP plaza (issue #346 phase 2): the ring district carves the
+	# axis-aligned grid out of the 3x3 block core around Connaught
+	# Place and takes over — true-proportion Inner/Middle/Outer
+	# circles from the phase-1 extract, procedural colonnades on the
+	# new geometry. Traffic never spawns on the carved grid lines.
+	_cp_masks = OsmCityScript.grid_masks(_block_center(5, 5))
+	TrafficScript.no_go = _cp_masks
+	add_child(RoadsScript.build(WORLD, PITCH, ROAD, GRID + 1, _road_mat,
+			_cp_masks))
+	add_child(OsmCityScript.build_cp(_block_center(5, 5), _road_mat))
 
 	# street furniture (issue #69): bus-stop shelters on the sidewalks of
 	# the major roads, speed bumps around Chandni Chowk and Connaught Place
@@ -647,11 +658,13 @@ func _build_city() -> void:
 	# blocks — static visuals accumulate into per-district merged meshes
 	for ix in range(GRID):
 		for iz in range(GRID):
+			# CP ring plaza (issue #346 phase 2): the 3x3 block core is
+			# reserved for the OSM ring district — no grid-block content.
+			if ix >= 4 and ix <= 6 and iz >= 4 and iz <= 6:
+				continue
 			_cur_district = _builder_for(ix, iz)
 			var c := _block_center(ix, iz)
-			if ix == 5 and iz == 5:
-				_build_cp(c.x, c.z)
-			elif ix == 5 and iz == 3:
+			if ix == 5 and iz == 3:
 				_build_india_gate(c.x, c.z)
 			elif ix == 3 and iz == 7:
 				_build_purani_dilli(c.x, c.z)
@@ -1046,24 +1059,6 @@ func _tree(pos: Vector3) -> void:
 
 func _grass(pos: Vector3) -> void:
 	_dist_box(Vector3(BLOCK - 2.0, 0.06, BLOCK - 2.0), pos + Vector3(0, 0.1, 0), Color(0.24, 0.48, 0.25))
-
-
-func _build_cp(x: float, z: float) -> void:
-	_grass(Vector3(x, 0, z))
-	var pm := CylinderMesh.new()
-	pm.top_radius = 9.5
-	pm.bottom_radius = 9.5
-	pm.height = 0.7
-	_cur_district.add_mesh(pm, Transform3D(Basis(), Vector3(x, 0.35, z)), Color(0.18, 0.56, 0.27))
-	_add_building(Vector3(x, 0, z), Vector3(18.0, 1.0, 18.0), Color(0.18, 0.56, 0.27))
-	# Ring colonnade hugs the central green inside the block: radius 13.4
-	# keeps every footprint within +-17 m of the block center, clear of the
-	# road/sidewalk band that starts at the block edge (issue #67).
-	for a in range(8):
-		var ang := TAU * a / 8.0
-		var bp := Vector3(x + cos(ang) * 13.4, 0, z + sin(ang) * 13.4)
-		var h := 14.0 + (a % 3) * 4.0
-		_add_building(bp, Vector3(7.0, h, 7.0), Color(0.94, 0.92, 0.85))
 
 
 func _build_india_gate(x: float, z: float) -> void:
@@ -1674,6 +1669,7 @@ func _build_hud() -> void:
 	layer.add_child(_hud_msg)
 	_minimap = MiniMapScript.new()
 	_minimap.setup(WORLD, PITCH, ROAD, GRID + 1, _landmarks)
+	_minimap.set_rings(OsmCityScript.minimap_rings(_block_center(5, 5)))
 	layer.add_child(_minimap)
 	# Routing chevron and the full-screen city map (issue #189). The map
 	# joins the HUD layer above the minimap; it freezes the world while
