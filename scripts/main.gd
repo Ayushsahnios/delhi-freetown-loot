@@ -59,6 +59,7 @@ const StatsPageScript := preload("res://scripts/stats_page.gd")
 const MeshTools := preload("res://scripts/meshtools.gd")
 const RoadsScript := preload("res://scripts/roads.gd")
 const OsmCityScript := preload("res://scripts/osm_city.gd")
+const OsmChandniScript := preload("res://scripts/osm_chandni.gd")
 const FurnitureScript := preload("res://scripts/street_furniture.gd")
 const DressingScript := preload("res://scripts/delhi_dressing.gd")
 const CityDressingScript := preload("res://scripts/city_dressing.gd")
@@ -140,6 +141,7 @@ var _garage_pad: Node3D = null
 var _autos: Array[CharacterBody3D] = []
 var _speed_bumps: Array = []
 var _cp_masks: Array = []
+var _osm_masks: Array = []
 var _rng := RandomNumberGenerator.new()
 var _playing := false
 var _traffic: Node
@@ -590,15 +592,23 @@ func _build_city() -> void:
 	# circles from the phase-1 extract, procedural colonnades on the
 	# new geometry. Traffic never spawns on the carved grid lines.
 	_cp_masks = OsmCityScript.grid_masks(_block_center(5, 5))
-	TrafficScript.no_go = _cp_masks
+	# OSM Chandni Chowk galis (issue #346 phase 3 slice 1): the old-city
+	# market network carves the south-west 3x3 block core out of the
+	# grid and takes over — true-proportion galis from the extract;
+	# traffic never spawns on the carved grid lines.
+	_osm_masks = _cp_masks + OsmChandniScript.grid_masks(
+			_block_center(2, 7))
+	TrafficScript.no_go = _osm_masks
 	# OSM CP ring traffic + walker gating (issue #346 phase 2 slice 2):
 	# a share of the fleet circulates the true-proportion rings; sidewalk
 	# walkers gate at the plaza edge instead of crossing at curb height.
 	TrafficScript.ring_roads = OsmCityScript.ring_lanes(_block_center(5, 5))
-	PedestrianScript.plaza_masks = _cp_masks
+	PedestrianScript.plaza_masks = _osm_masks
 	add_child(RoadsScript.build(WORLD, PITCH, ROAD, GRID + 1, _road_mat,
-			_cp_masks))
+			_osm_masks))
 	add_child(OsmCityScript.build_cp(_block_center(5, 5), _road_mat))
+	add_child(OsmChandniScript.build_chandni(_block_center(2, 7),
+			_road_mat))
 
 	# street furniture (issue #69): bus-stop shelters on the sidewalks of
 	# the major roads, speed bumps around Chandni Chowk and Connaught Place
@@ -666,6 +676,12 @@ func _build_city() -> void:
 			# CP ring plaza (issue #346 phase 2): the 3x3 block core is
 			# reserved for the OSM ring district — no grid-block content.
 			if ix >= 4 and ix <= 6 and iz >= 4 and iz <= 6:
+				continue
+			# OSM Chandni Chowk (issue #346 phase 3 slice 1): the south-west
+			# 3x3 core is the real old-city street network — no grid-block
+			# content (the procedural Purani Dilli block is superseded by
+			# the extract geometry).
+			if ix >= 1 and ix <= 3 and iz >= 6 and iz <= 8:
 				continue
 			_cur_district = _builder_for(ix, iz)
 			var c := _block_center(ix, iz)
