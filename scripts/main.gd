@@ -60,6 +60,7 @@ const MeshTools := preload("res://scripts/meshtools.gd")
 const RoadsScript := preload("res://scripts/roads.gd")
 const OsmCityScript := preload("res://scripts/osm_city.gd")
 const OsmChandniScript := preload("res://scripts/osm_chandni.gd")
+const OsmRajpathScript := preload("res://scripts/osm_rajpath.gd")
 const FurnitureScript := preload("res://scripts/street_furniture.gd")
 const DressingScript := preload("res://scripts/delhi_dressing.gd")
 const CityDressingScript := preload("res://scripts/city_dressing.gd")
@@ -597,7 +598,8 @@ func _build_city() -> void:
 	# grid and takes over — true-proportion galis from the extract;
 	# traffic never spawns on the carved grid lines.
 	_osm_masks = _cp_masks + OsmChandniScript.grid_masks(
-			_block_center(2, 7))
+			_block_center(2, 7)) + OsmRajpathScript.grid_masks(
+			_block_center(3, 3))
 	TrafficScript.no_go = _osm_masks
 	# OSM CP ring traffic + walker gating (issue #346 phase 2 slice 2):
 	# a share of the fleet circulates the true-proportion rings; sidewalk
@@ -608,6 +610,12 @@ func _build_city() -> void:
 			_osm_masks))
 	add_child(OsmCityScript.build_cp(_block_center(5, 5), _road_mat))
 	add_child(OsmChandniScript.build_chandni(_block_center(2, 7),
+			_road_mat))
+	# OSM Kartavya Path axis (issue #346 phase 3 slice 2): the
+	# ceremonial boulevard west of India Gate on the true extract
+	# geometry — the ~820 m axis polyline at its real tilt plus the
+	# Vijay Chowk footprint; traffic never spawns on the carved lines.
+	add_child(OsmRajpathScript.build_rajpath(_block_center(3, 3),
 			_road_mat))
 
 	# street furniture (issue #69): bus-stop shelters on the sidewalks of
@@ -683,6 +691,12 @@ func _build_city() -> void:
 			# the extract geometry).
 			if ix >= 1 and ix <= 3 and iz >= 6 and iz <= 8:
 				continue
+			# OSM Kartavya Path (issue #346 phase 3 slice 2): the 3x1
+			# strip west of India Gate is the real ceremonial boulevard —
+			# no grid-block content (the corner park block is superseded
+			# by the axis lawns, like Purani Dilli in slice 1).
+			if ix >= 2 and ix <= 4 and iz == 3:
+				continue
 			_cur_district = _builder_for(ix, iz)
 			var c := _block_center(ix, iz)
 			if ix == 5 and iz == 3:
@@ -699,7 +713,7 @@ func _build_city() -> void:
 				_build_yamuna_ghats(c.x, c.z)
 			elif ix == 5 and iz == 0:
 				pass  # railway station district — built by RailwayScript below
-			elif (ix == 8 and iz == 2) or (ix == 2 and iz == 3):
+			elif ix == 8 and iz == 2:
 				_build_park(c.x, c.z)
 			elif ix == 9 and iz == 1:
 				_build_victory_gate(c.x, c.z)
