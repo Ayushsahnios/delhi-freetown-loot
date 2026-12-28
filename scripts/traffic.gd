@@ -20,6 +20,7 @@ const Breakdown := preload("res://scripts/breakdown.gd")
 
 const COUNT := 22
 const LANE := 2.8
+const RING_SHARE := 0.18  ## share of the fleet circulating the CP rings
 const WRAP_MARGIN := 24.0
 const ACCEL := 9.0
 const BRAKE := 22.0
@@ -91,6 +92,13 @@ var jams_enabled := true
 ## never spawns, jams or stages events on a carved line: those roads
 ## dead-end at the ring geometry.
 static var no_go: Array = []
+
+## OSM CP ring lanes (issue #346 phase 2 slice 2): the ring
+## centrelines traffic circulates on — each circle's outer lane runs
+## with dir +1, the inner counter-flow, exactly like the grid's
+## lane-sign math. Empty when the extract is missing (osm_check
+## catches that); set by main.gd before setup().
+static var ring_roads: Array = []
 
 var _vehicles: Array[Dictionary] = []
 var _player: Node3D = null
@@ -220,6 +228,11 @@ func _line_ok(road: float, along_z: bool) -> bool:
 
 
 func _spawn(roll_in := false) -> Dictionary:
+	# OSM CP rings (issue #346 phase 2 slice 2): a share of the fleet
+	# circulates the ring centrelines instead of the grid — never the
+	# jam roll-in (the gridlock lives on the grid arterials).
+	if not ring_roads.is_empty() and _rng.randf() < RING_SHARE:
+		return _spawn_ring()
 	var along_z := _rng.randf() < 0.5
 	var road_i := _rng.randi_range(0, _roads - 1)
 	var road := -_world / 2.0 + road_i * _pitch - (_pitch - _road_w) / 2.0
@@ -244,13 +257,36 @@ func _spawn(roll_in := false) -> Dictionary:
 				else _player.global_position.x
 		t = clampf(pc + _rng.randf_range(-70.0, 70.0),
 				-_world / 2.0, _world / 2.0)
+	var fleet := _pick_fleet()
+	_next_id += 1
+	var v := {
+		"id": _next_id, "mm": fleet.mm, "idx": _alloc(fleet.mm),
+		"pos": Vector3.ZERO,
+		"heading": 0.0, "along_z": along_z, "road": road, "dir": dir,
+		"kind": fleet.kind,
+		"t": t, "speed": fleet.cruise, "cruise": fleet.cruise, "bob": 0.0,
+		"kerb_n": 0.0, "amb_yield": false, "leave_s": 0.0,
+	}
+	# Jam runners (issue #348): a share of the roll-in squeezes past
+	# the queue; need_runner guarantees at least one overtaker.
+	if not _jam.is_empty():
+		if _rng.randf() < JAM_GAPRUN_SHARE \
+				or bool(_jam.get("need_runner", false)):
+			v["gaprun"] = true
+			_jam["need_runner"] = false
+	_apply_transform(v)
+	return v
+
+
+func _pick_fleet() -> Dictionary:
+	## Fleet variety (issue #269): mostly e-rickshaws and cars; a fifth
+	## of the flow is the heavy three — tempo, flatbed truck, water
+	## tanker — big, slow and each in its own register. Shared by the
+	## grid spawner and the OSM ring spawner (phase 2 slice 2).
 	var roll := _rng.randf()
 	var kind := "auto"
 	var cruise := _rng.randf_range(8.0, 11.0)
 	var mm := _auto_mm
-	# Fleet variety (issue #269): mostly e-rickshaws and cars; a fifth of
-	# the flow is the heavy three — tempo, flatbed truck, water tanker —
-	# big, slow and each in its own register.
 	if roll >= 0.95:
 		kind = "tanker"
 		cruise = _rng.randf_range(6.0, 8.0)
@@ -271,21 +307,31 @@ func _spawn(roll_in := false) -> Dictionary:
 		kind = "car"
 		cruise = _rng.randf_range(12.0, 15.0)
 		mm = _car_mms[_rng.randi_range(0, _car_mms.size() - 1)]
+	return {"kind": kind, "cruise": cruise, "mm": mm}
+
+
+func _spawn_ring() -> Dictionary:
+	## OSM CP ring traffic (issue #346 phase 2 slice 2): two concentric
+	## lanes per circle — the outer runs with dir +1, the inner
+	## counter-flow — so same-direction vehicles share one radius and
+	## the follow-gap logic reads clean. t is arc length along the lane
+	## circle; the wrap folds it into [0, circumference).
+	var ri := _rng.randi_range(0, ring_roads.size() - 1)
+	var ring: Dictionary = ring_roads[ri]
+	var dir := 1 if _rng.randf() < 0.5 else -1
+	var lane_r := float(ring["r"]) + LANE * dir
+	var fleet := _pick_fleet()
 	_next_id += 1
 	var v := {
-		"id": _next_id, "mm": mm, "idx": _alloc(mm), "pos": Vector3.ZERO,
-		"heading": 0.0, "along_z": along_z, "road": road, "dir": dir,
-		"kind": kind,
-		"t": t, "speed": cruise, "cruise": cruise, "bob": 0.0,
+		"id": _next_id, "mm": fleet.mm, "idx": _alloc(fleet.mm),
+		"pos": Vector3.ZERO,
+		"heading": 0.0, "along_z": false, "road": 0.0, "dir": dir,
+		"kind": fleet.kind,
+		"t": _rng.randf() * TAU * lane_r,
+		"speed": fleet.cruise, "cruise": fleet.cruise, "bob": 0.0,
 		"kerb_n": 0.0, "amb_yield": false, "leave_s": 0.0,
+		"ring": ri, "lane_r": lane_r, "circ": TAU * lane_r,
 	}
-	# Jam runners (issue #348): a share of the roll-in squeezes past
-	# the queue; need_runner guarantees at least one overtaker.
-	if not _jam.is_empty():
-		if _rng.randf() < JAM_GAPRUN_SHARE \
-				or bool(_jam.get("need_runner", false)):
-			v["gaprun"] = true
-			_jam["need_runner"] = false
 	_apply_transform(v)
 	return v
 
@@ -307,11 +353,16 @@ func _physics_process(delta: float) -> void:
 		var rate := BRAKE if target < v.speed else ACCEL
 		v.speed = move_toward(v.speed, target, rate * delta)
 		v.t += v.dir * v.speed * delta
-		var edge := _world / 2.0 + WRAP_MARGIN
-		if v.t > edge:
-			v.t = -edge
-		elif v.t < -edge:
-			v.t = edge
+		if v.has("ring"):
+			# OSM CP rings (phase 2 slice 2): t is arc length — wrap
+			# around the lane circumference instead of the world edge.
+			v.t = fposmod(v.t, v.circ)
+		else:
+			var edge := _world / 2.0 + WRAP_MARGIN
+			if v.t > edge:
+				v.t = -edge
+			elif v.t < -edge:
+				v.t = edge
 		_apply_transform(v)
 	_idle_exhaust(delta)
 	_tick_ambulance(delta)
@@ -420,6 +471,21 @@ func _idle_exhaust(delta: float) -> void:
 func _apply_transform(v: Dictionary) -> void:
 	var bob: float = v.get("bob", 0.0)
 	var y := 0.09 * sin((1.0 - bob) * PI) if bob > 0.0 else 0.0
+	if v.has("ring"):
+		# OSM CP rings (issue #346 phase 2 slice 2): position on the
+		# lane circle, heading along the tangent. The kerb pull for the
+		# ambulance yield eases outward along the radius (never inward —
+		# the same rule as the grid lanes).
+		var ri: int = v.ring
+		var rc: Vector2 = ring_roads[ri]["c"]
+		var th: float = v.t / v.lane_r
+		var lane_r: float = v.lane_r + float(v.kerb_n) * v.dir
+		v.pos = Vector3(rc.x + lane_r * cos(th), y,
+				rc.y + lane_r * sin(th))
+		v.heading = atan2(-sin(th) * v.dir, cos(th) * v.dir)
+		v.mm.set_instance_transform(v.idx,
+				Transform3D(Basis(Vector3.UP, v.heading), v.pos))
+		return
 	# kerb_n grows while yielding to the ambulance (issue #215): the
 	# lane offset eases outward from the road centre, never inward.
 	var lane: float = (LANE + float(v.kerb_n)) * v.dir
@@ -438,6 +504,10 @@ func _apply_transform(v: Dictionary) -> void:
 
 
 func _forward(v: Dictionary) -> Vector3:
+	if v.has("ring"):
+		# OSM CP rings (phase 2 slice 2): tangent of the lane circle.
+		var th: float = v.t / v.lane_r
+		return Vector3(-sin(th), 0.0, cos(th)) * v.dir
 	return Vector3(0.0, 0.0, 1.0) * v.dir if v.along_z else Vector3(1.0, 0.0, 0.0) * v.dir
 
 
@@ -457,8 +527,20 @@ func _player_limit(v: Dictionary) -> float:
 func _traffic_limit(v: Dictionary) -> float:
 	## Keep distance to the vehicle ahead in the same lane and direction.
 	var limit: float = v.cruise
+	if v.has("ring"):
+		## OSM CP rings (phase 2 slice 2): same circle, same direction —
+		## the follow gap wraps around the lane circumference.
+		for w in _vehicles:
+			if w.id == v.id or not w.has("ring") \
+					or w.ring != v.ring or w.dir != v.dir:
+				continue
+			var gap: float = fposmod((w.t - v.t) * v.dir, v.circ)
+			if gap > 0.5 and gap < 12.0:
+				limit = minf(limit, w.speed * clampf(gap / 12.0, 0.0, 1.0))
+		return limit
 	for w in _vehicles:
-		if w.id == v.id or w.along_z != v.along_z or w.dir != v.dir:
+		if w.id == v.id or w.has("ring") \
+				or w.along_z != v.along_z or w.dir != v.dir:
 			continue
 		if absf(w.road - v.road) > 1.0:
 			continue
@@ -473,7 +555,9 @@ func _bump_limit(v: Dictionary) -> float:
 	## bob the chassis while the wheels are on it. A z-running lane only
 	## meets strips laid across it (along_x == false), and vice versa.
 	var limit: float = v.cruise
-	if _bumps.is_empty():
+	## OSM CP rings (phase 2 slice 2): ring traffic never meets the
+	## grid's bump strips.
+	if v.has("ring") or _bumps.is_empty():
 		return limit
 	for bump: Dictionary in _bumps:
 		if v.along_z == bump.along_x:
@@ -634,7 +718,9 @@ func end_jam() -> void:
 
 func _on_jam_road(v: Dictionary) -> bool:
 	## True when v runs on the jammed arterial (either direction).
-	if _jam.is_empty():
+	## Ring vehicles never do (phase 2 slice 2): the gridlock is a
+	## grid event.
+	if _jam.is_empty() or v.has("ring"):
 		return false
 	return v.along_z == _jam["along_z"] \
 			and absf(float(v.road) - float(_jam["road"])) <= 1.0
@@ -705,7 +791,13 @@ func _amb_yield(delta: float) -> void:
 		var target := 0.0
 		if _amb != null:
 			var d: float = v.pos.distance_to(amb_pos)
-			if d < AMB_YIELD_M:
+			if v.has("ring"):
+				## OSM CP rings (phase 2 slice 2): no shared strip with the
+				## grid — ring traffic just eases toward the outer kerb
+				## (outward radius) while the van is near.
+				if d < AMB_YIELD_M:
+					target = AMB_KERB
+			elif d < AMB_YIELD_M:
 				var amb_c: float = amb_pos.x if v.along_z else amb_pos.z
 				if absf(amb_c - v.road) < _road_w * 0.5 + 0.6:
 						target = AMB_KERB
@@ -759,6 +851,13 @@ func on_road(pos: Vector3, tol := 1.0) -> bool:
 	## True when pos sits on a driving-lane strip (within tol) — the
 	## foley bed uses it to pick paved vs dirt footsteps (issue #187).
 	## Lane coordinates are shared by the x- and z-running roads.
+	## OSM CP rings (phase 2 slice 2): the ring circles are driving
+	## strips too — the same half-width class as the grid roads.
+	for ring in ring_roads:
+		var c: Vector2 = ring["c"]
+		var d := Vector2(pos.x - c.x, pos.z - c.y).length()
+		if absf(d - float(ring["r"])) <= _road_w / 2.0 + tol:
+			return true
 	if _roads <= 0:
 		return false
 	var base := -_world / 2.0 - (_pitch - _road_w) / 2.0

@@ -117,6 +117,13 @@ const WALK_W := 2.2   ## sidewalk band width (roads.gd WALK_TILE)
 ## scale together, so a LOW street carries ~60 % of the bodies at every
 ## hour of the day cycle without touching spawn logic.
 static var crowd_scale := 1.0
+
+## OSM plaza gating (issue #346 phase 2 slice 2): the CP ring masks —
+## sidewalk lines carved away by the plaza. Walkers gate at the mask
+## edge and turn back instead of drifting across the plaza at
+## sidewalk height. Set by main.gd before setup (the same masks as
+## traffic.gd's no_go).
+static var plaza_masks: Array = []
 ## Issue 291 Phase 2 — the walker fleet rides the auto-picked Worker
 ## pair (women first: the female flag below keys off "not the last
 ## model", so the ordering carries the identity rolls). The legacy
@@ -414,6 +421,20 @@ func _walk_tick(v: Dictionary, delta: float) -> void:
 	v.t += v.dir * v.speed * delta
 	if absf(v.t) > _world / 2.0 + 20.0:
 		v.dir = -v.dir
+	# OSM plaza gating (issue #346 phase 2 slice 2): the carved line
+	# dead-ends at the ring plaza — turn back at the mask edge; a
+	# walker caught inside (panic scatter) heads for the nearer edge.
+	if not plaza_masks.is_empty():
+		var span := _plaza_span(v)
+		if span.y > span.x:
+			if v.t < span.x:
+				if v.t > span.x - 1.2 and v.dir > 0:
+					v.dir = -1
+			elif v.t > span.y:
+				if v.t < span.y + 1.2 and v.dir < 0:
+					v.dir = 1
+			else:
+				v.dir = 1 if (v.t - span.x) < (span.y - v.t) else -1
 	_maybe_turn(v)
 	_apply(v)
 	var d := Vector3(0.0, 0.0, 1.0) if v.along_z else Vector3(1.0, 0.0, 0.0)
@@ -771,6 +792,14 @@ func _place(v: Dictionary) -> void:
 	v.along_z = _rng.randf() < 0.5
 	var i := _rng.randi_range(0, _roads - 1)
 	v.road = _line_at(i) + (1.0 if _rng.randf() < 0.5 else -1.0) * _offset()
+	# OSM plaza gating (issue #346 phase 2 slice 2): never (re)spawn
+	# on a sidewalk line carved away by the ring plaza.
+	for _try in 8:
+		if _line_open(v.road, v.along_z):
+			break
+		i = _rng.randi_range(0, _roads - 1)
+		v.road = _line_at(i) \
+				+ (1.0 if _rng.randf() < 0.5 else -1.0) * _offset()
 	v.dir = 1 if _rng.randf() < 0.5 else -1
 	v.speed = _roll_speed(v)
 	v.panic = 0.0
@@ -849,6 +878,13 @@ func _place_zone(v: Dictionary) -> void:
 	var along_center: float = zc.z if v.along_z else zc.x
 	v.road = _nearest_line(zc.x if v.along_z else zc.z) \
 			+ (1.0 if _rng.randf() < 0.5 else -1.0) * _offset()
+	# OSM plaza gating (issue #346 phase 2 slice 2): crowd shoppers
+	# skip carved sidewalk lines too.
+	for _try in 8:
+		if _line_open(v.road, v.along_z):
+			break
+		v.road = _nearest_line(zc.x if v.along_z else zc.z) \
+				+ (1.0 if _rng.randf() < 0.5 else -1.0) * _offset()
 	v.dir = 1 if _rng.randf() < 0.5 else -1
 	v.speed = _roll_speed(v)
 	v.panic = 0.0
@@ -869,16 +905,25 @@ func _place_zone(v: Dictionary) -> void:
 
 func _nearest_sidewalk(pos: Vector3) -> Dictionary:
 	## Closest sidewalk line of either axis: {"line", "along_z", "dist"}.
+	## OSM plaza gating (phase 2 slice 2): carved lines are a last
+	## resort — the panic rejoin walks toward a street that exists.
 	var best := {"line": 0.0, "along_z": true, "dist": INF}
+	var fallback := {"line": 0.0, "along_z": true, "dist": INF}
 	for axis in [true, false]:
 		var fixed: float = pos.x if axis else pos.z
 		var base_line := _nearest_line(fixed)
 		for side in [1.0, -1.0]:
 			var cand: float = base_line + side * _offset()
 			var d := absf(fixed - cand)
+			if not _line_open(cand, axis):
+				if d < fallback["dist"]:
+					fallback = {"line": cand, "along_z": axis, "dist": d}
+				continue
 			if d < best["dist"]:
 				best = {"line": cand, "along_z": axis, "dist": d}
-	return best
+	if best["dist"] < INF:
+		return best
+	return fallback
 
 
 func _offset() -> float:
@@ -892,6 +937,38 @@ func _line_at(i: int) -> float:
 func _nearest_line(coord: float) -> float:
 	var i := clampi(roundi((coord + _world / 2.0 + (_pitch - _road_w) / 2.0) / _pitch), 0, _roads - 1)
 	return _line_at(i)
+
+
+func _line_open(road: float, along_z: bool) -> bool:
+	## OSM plaza gating (phase 2 slice 2): a sidewalk line is walkable
+	## when it misses every plaza mask on its axis — the walker mirror
+	## of traffic.gd's carve-out check.
+	for m in plaza_masks:
+		var c: Vector2 = m["c"]
+		var fixed: float = c.x if along_z else c.y
+		if absf(road - fixed) < float(m["r"]):
+			return false
+	return true
+
+
+func _plaza_span(v: Dictionary) -> Vector2:
+	## OSM plaza gating (phase 2 slice 2): the t-interval where this
+	## walker's line crosses a plaza mask — (INF, -INF) when it misses
+	## every mask (callers guard with span.y > span.x).
+	var lo := INF
+	var hi := -INF
+	for m in plaza_masks:
+		var c: Vector2 = m["c"]
+		var r: float = float(m["r"])
+		var fixed: float = c.x if v.along_z else c.y
+		var d := absf(float(v.road) - fixed)
+		if d >= r:
+			continue
+		var half := sqrt(r * r - d * d)
+		var mid: float = c.y if v.along_z else c.x
+		lo = minf(lo, mid - half)
+		hi = maxf(hi, mid + half)
+	return Vector2(lo, hi)
 
 
 func _flat_dist(v: Dictionary) -> float:

@@ -108,6 +108,21 @@ static func minimap_rings(center: Vector3) -> Array:
 				"r": float(lay["rings"][key])})
 	return out
 
+## CP ring traffic lanes (issue #346 phase 2 slice 2): ring
+## centrelines for traffic.gd — each circle carries two concentric
+## driving lanes at ±LANE off the centreline (outer with-flow, inner
+## counter-flow), mirroring the grid's lane-sign math so the follow
+## gap and kerb-pull rules carry straight over.
+static func ring_lanes(center: Vector3) -> Array:
+	var lay := _layout()
+	if lay.is_empty():
+		return []
+	var out: Array = []
+	for key in ["inner", "middle", "outer"]:
+		out.append({"c": Vector2(center.x, center.z),
+				"r": float(lay["rings"][key])})
+	return out
+
 
 ## The whole CP ring district as one untiered Node3D (roads stay
 ## untiered like the grid road mesh; two draw calls).
