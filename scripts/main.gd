@@ -591,6 +591,11 @@ func _build_city() -> void:
 	# new geometry. Traffic never spawns on the carved grid lines.
 	_cp_masks = OsmCityScript.grid_masks(_block_center(5, 5))
 	TrafficScript.no_go = _cp_masks
+	# OSM CP ring traffic + walker gating (issue #346 phase 2 slice 2):
+	# a share of the fleet circulates the true-proportion rings; sidewalk
+	# walkers gate at the plaza edge instead of crossing at curb height.
+	TrafficScript.ring_roads = OsmCityScript.ring_lanes(_block_center(5, 5))
+	PedestrianScript.plaza_masks = _cp_masks
 	add_child(RoadsScript.build(WORLD, PITCH, ROAD, GRID + 1, _road_mat,
 			_cp_masks))
 	add_child(OsmCityScript.build_cp(_block_center(5, 5), _road_mat))
