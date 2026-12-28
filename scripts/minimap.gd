@@ -26,6 +26,7 @@ var _road_w := 0.0
 var _roads := 0
 var _landmarks: Array = []
 var _rings: Array = []
+var _polylines: Array = []
 var _center := Vector2.ZERO
 var _scale := 1.0
 var _pos := Vector3.ZERO
@@ -57,6 +58,13 @@ func set_rings(rings: Array) -> void:
 	## OSM district rings (issue #346 phase 2): the CP circles draw
 	## with the grid so the map reads the ring plaza, not dead space.
 	_rings = rings
+	queue_redraw()
+
+func set_polylines(lines: Array) -> void:
+	## OSM district streets (issue #346 phase 3): Chandni Chowk's
+	## galis and the Kartavya Path axis draw with the grid so the
+	## rebuilt districts read as streets, not dead space.
+	_polylines = lines
 	queue_redraw()
 
 func track(p: Vector3, heading: float) -> void:
@@ -125,6 +133,16 @@ func _draw() -> void:
 		var lp := _center + rc.rotated(_heading) * _scale
 		draw_arc(lp, float(rg["r"]) * _scale, 0.0, TAU, 40,
 				ROAD_COLOR, 1.0, true)
+	# OSM district streets (issue #346 phase 3): the Chandni galis
+	# and the Kartavya Path axis clip to the circular map like roads.
+	for pl in _polylines:
+		var pts: Array = pl["pts"]
+		var w: float = clampf(float(pl.get("w", 4.0)) * _scale, 1.6, 7.0)
+		for i in range(pts.size() - 1):
+			_seg_w(Vector2(float(pts[i].x) - _pos.x,
+					float(pts[i].y) - _pos.z),
+					Vector2(float(pts[i + 1].x) - _pos.x,
+						float(pts[i + 1].y) - _pos.z), w)
 	for i in range(_landmarks.size()):
 		var lm: Dictionary = _landmarks[i]
 		var col := LM_COLORS[i % LM_COLORS.size()]
@@ -213,6 +231,12 @@ func _barrier(world_pos: Vector3) -> void:
 
 func _seg(a_world: Vector2, b_world: Vector2) -> void:
 	## Road segment in world-offset metres, clipped to the circular map.
+	_seg_w(a_world, b_world, maxf(_road_w * _scale, 3.0))
+
+
+func _seg_w(a_world: Vector2, b_world: Vector2, width: float) -> void:
+	## Clipped, heading-rotated segment at an explicit line width
+	## (issue #346 phase 3: gali lines draw thinner than arterials).
 	var a: Vector2 = _center + a_world.rotated(_heading) * _scale
 	var b: Vector2 = _center + b_world.rotated(_heading) * _scale
 	var r := SIZE / 2.0 - 3.0
@@ -230,7 +254,7 @@ func _seg(a_world: Vector2, b_world: Vector2) -> void:
 	if t1 > 1.0 or t2 < 0.0:
 		return
 	draw_line(a + d * maxf(t1, 0.0), a + d * minf(t2, 1.0), ROAD_COLOR,
-			maxf(_road_w * _scale, 3.0), true)
+			width, true)
 
 
 func _blip(world_pos: Vector3, color: Color, radius: float, clamp_edge: bool,

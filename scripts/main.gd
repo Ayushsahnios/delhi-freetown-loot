@@ -1705,6 +1705,13 @@ func _build_hud() -> void:
 	_minimap = MiniMapScript.new()
 	_minimap.setup(WORLD, PITCH, ROAD, GRID + 1, _landmarks)
 	_minimap.set_rings(OsmCityScript.minimap_rings(_block_center(5, 5)))
+	# Issue #346 phase 3: the Chandni galis and the Kartavya Path
+	# axis join the CP rings on the minimap — the rebuilt districts
+	# read as streets on the map, not dead space.
+	_minimap.set_polylines(
+			OsmChandniScript.minimap_polylines(_block_center(2, 7))
+			+ OsmRajpathScript.minimap_polylines(
+					_block_center(3, 3)))
 	layer.add_child(_minimap)
 	# Routing chevron and the full-screen city map (issue #189). The map
 	# joins the HUD layer above the minimap; it freezes the world while

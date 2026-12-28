@@ -81,7 +81,7 @@ static func _layout() -> Dictionary:
 	if clipped.size() < 3:
 		push_error("osm_rajpath.gd: chowk footprint clipped away")
 		return {}
-	return {"axis": apts, "chowk": clipped, "scale": s}
+	return {"axis": apts, "chowk": clipped, "scale": s, "mid": mid}
 
 
 ## Grid carve-out masks for roads.gd / traffic.gd / pedestrians.gd:
@@ -91,6 +91,22 @@ static func grid_masks(center: Vector3) -> Array:
 	return [{"c": c + Vector2(-46.0, 0.0), "r": MASK_R},
 			{"c": c, "r": MASK_R},
 			{"c": c + Vector2(46.0, 0.0), "r": MASK_R}]
+
+
+## Kartavya Path lines for the minimap (issue #346 phase 3): the
+## boulevard axis plus the Vijay Chowk square outline, world coords.
+static func minimap_polylines(center: Vector3) -> Array:
+	var lay := _layout()
+	if lay.is_empty():
+		return []
+	var c2 := Vector2(center.x, center.z)
+	var out: Array = []
+	for key in ["axis", "chowk"]:
+		var world: Array[Vector2] = []
+		for p: Vector2 in lay[key]:
+			world.append(c2 + p)
+		out.append({"pts": world, "w": AXIS_HW * 2.0 if key == "axis" else 4.0})
+	return out
 
 
 ## The ceremonial axis: lawn floor, boulevard asphalt on the true

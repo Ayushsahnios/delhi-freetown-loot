@@ -78,12 +78,29 @@ static func _layout() -> Dictionary:
 	if ways.is_empty():
 		push_error("osm_chandni.gd: no galis in the core window")
 		return {}
-	return {"ways": ways, "scale": s}
+	return {"ways": ways, "scale": s, "mid": mid, "half": half}
 
 
 ## Grid carve-out mask for roads.gd / traffic.gd / pedestrians.gd.
 static func grid_masks(center: Vector3) -> Array:
 	return [{"c": Vector2(center.x, center.z), "r": MASK_R}]
+
+
+## Chandni Chowk street lines for the minimap (issue #346 phase 3):
+## every gali and the main bazaar street, in world coordinates.
+static func minimap_polylines(center: Vector3) -> Array:
+	var lay := _layout()
+	if lay.is_empty():
+		return []
+	var c2 := Vector2(center.x, center.z)
+	var out: Array = []
+	for w: Dictionary in lay["ways"]:
+		var world: Array[Vector2] = []
+		for p: Vector2 in w["pts"]:
+			world.append(c2 + p)
+		out.append({"pts": world,
+				"w": WIDTHS.get(String(w["cls"]), 3.0)})
+	return out
 
 
 ## The old-city district: market ground, true-proportion gali strips
