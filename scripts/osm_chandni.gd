@@ -35,10 +35,20 @@ const CREAM := Color(0.93, 0.88, 0.76)
 const OCHRE := Color(0.82, 0.66, 0.45)
 const RED := Color(0.68, 0.38, 0.24)
 const GREY := Color(0.70, 0.68, 0.62)
+## Gali life (issue #418): stall seating on the real geometry — seats
+## every STALL_STEP metres of arc on the wide bazaar streets only (the
+## 4 m galis and 2.5 m kuchas stay walking lanes), capped for the
+## merged-mesh budget.
+const STALL_STEP := 7.5
+const STALL_CAP := 44
+const HAWKER_EVERY := 2
 
 
 ## Selected + clipped + scaled street set in map coordinates: [{"name",
 ## "cls", "pts": Array[Vector2]}] — or {} when the extract is missing.
+static var _lay_cache := {}
+
+
 static func _layout() -> Dictionary:
 	var districts: Array = OsmStreets.load_districts(1.0)
 	if districts.size() < 2:
@@ -78,7 +88,8 @@ static func _layout() -> Dictionary:
 	if ways.is_empty():
 		push_error("osm_chandni.gd: no galis in the core window")
 		return {}
-	return {"ways": ways, "scale": s, "mid": mid, "half": half}
+	_lay_cache = {"ways": ways, "scale": s, "mid": mid, "half": half}
+	return _lay_cache
 
 
 ## Grid carve-out mask for roads.gd / traffic.gd / pedestrians.gd.
@@ -100,6 +111,139 @@ static func minimap_polylines(center: Vector3) -> Array:
 			world.append(c2 + p)
 		out.append({"pts": world,
 				"w": WIDTHS.get(String(w["cls"]), 3.0)})
+	return out
+
+
+
+## Gali life A (issue #418): stall seats on the real gali polylines.
+## Rows line the wide bazaar streets (tertiary/unclassified) — the
+## offset from the centreline is half the OSM class width plus the
+## counter's half-depth, so counters kiss the street edge, never float
+## mid-street. A facing pair seats at every position (one per side;
+## junction-blocked sides are skipped so no counter blocks a crossing
+## lane's mouth). Narrow galis get no stalls — they are the walking
+## lanes. Every HAWKER_EVERY-th seat carries a vendor.
+static func stall_anchors(center: Vector3) -> Array:
+	var lay := _layout()
+	if lay.is_empty():
+		return []
+	var c2 := Vector2(center.x, center.z)
+	var ways: Array = lay["ways"]
+	var out: Array = []
+	for wi in ways.size():
+		var w: Dictionary = ways[wi]
+		var cls := String(w["cls"])
+		if cls != "tertiary" and cls != "unclassified":
+			continue
+		var hw: float = WIDTHS.get(cls, 3.0) / 2.0
+		var depth := 4.2 if cls == "tertiary" else 3.0
+		var half := depth / 2.0 + 0.25
+		var pts: Array[Vector2] = w["pts"]
+		var acc := 0.0
+		var next_at := 4.0
+		for i in range(pts.size() - 1):
+			var p0: Vector2 = pts[i]
+			var p1: Vector2 = pts[i + 1]
+			var seg := p0.distance_to(p1)
+			if seg < 0.05:
+				continue
+			var tangent := (p1 - p0) / seg
+			while acc + seg >= next_at and out.size() < STALL_CAP:
+				var t := (next_at - acc) / seg
+				var at := p0 + (p1 - p0) * t
+				for side in [1.0, -1.0]:
+					if out.size() >= STALL_CAP:
+						break
+					_seat_side(ways, wi, at, tangent, side, half,
+						depth, c2, out)
+				next_at += STALL_STEP
+			acc += seg
+	return out
+
+
+## One seat attempt on one side of a gali (issue #418): dropped whole
+## when the seat lands on any other gali's strip — junction mouths
+## stay clear so no counter blocks a crossing lane.
+static func _seat_side(ways: Array, wi: int, at: Vector2,
+	tangent: Vector2, side: float, half: float, depth: float,
+	c2: Vector2, out: Array) -> void:
+	var fwd := Vector2(-tangent.y, tangent.x) * side
+	var pos2 := at + fwd * half
+	for oj in ways.size():
+		if oj == wi:
+			continue
+		var ohw: float = WIDTHS.get(
+			String(ways[oj]["cls"]), 3.0) / 2.0
+		if _near_poly(pos2, ways[oj]["pts"], ohw + 2.2):
+			return
+	out.append({"pos": Vector3(c2.x + pos2.x, 0.0,
+		c2.y + pos2.y), "fwd": fwd, "depth": depth,
+		"idx": out.size()})
+
+
+## Vendor posts for the seated stalls (pedestrians.gd station_hawkers):
+## one per HAWKER_EVERY-th anchor, facing across the gali.
+static func hawker_spots(center: Vector3) -> Array:
+	var anchors := stall_anchors(center)
+	var out: Array = []
+	for i in range(0, anchors.size(), HAWKER_EVERY):
+		var a: Dictionary = anchors[i]
+		var fwd: Vector2 = a["fwd"]
+		out.append({"pos": a["pos"],
+			"face": Vector3(fwd.x, 0.0, fwd.y)})
+	return out
+
+
+## Gali life A (issue #418): walker lanes on the real geometry —
+## narrow galis get an edge lane each side (packed-earth footway at
+## half-width + 0.8 m); the wide stall streets get a mid-roadway lane
+## each side, where bazaar shoppers amble between the stall rows.
+## Polylines in world coordinates with per-vertex cumulative lengths.
+static func gali_walk_lanes(center: Vector3) -> Array:
+	var lay := _layout()
+	if lay.is_empty():
+		return []
+	var c2 := Vector2(center.x, center.z)
+	var out: Array = []
+	for w: Dictionary in lay["ways"]:
+		var cls := String(w["cls"])
+		var hw: float = WIDTHS.get(cls, 3.0) / 2.0
+		var off := 1.5 if cls == "tertiary" or cls == "unclassified" \
+			else hw + 0.8
+		var pts: Array[Vector2] = w["pts"]
+		if pts.size() < 2:
+			continue
+		for side in [1.0, -1.0]:
+			var lane_pts: Array[Vector3] = []
+			var cum: Array = []
+			var acc := 0.0
+			for i in pts.size():
+				# per-vertex offset on the averaged adjacent-segment
+				# normal, so curved galis get smooth edge lanes
+				var n := Vector2.ZERO
+				if i > 0:
+					var d0 := pts[i] - pts[i - 1]
+					if d0.length() > 0.05:
+						n += Vector2(-d0.y, d0.x).normalized()
+				if i < pts.size() - 1:
+					var d1 := pts[i + 1] - pts[i]
+					if d1.length() > 0.05:
+						n += Vector2(-d1.y, d1.x).normalized()
+				if n.length() < 0.05:
+					continue
+				n = n.normalized() * (off * side)
+				var wp := c2 + pts[i] + n
+				if not lane_pts.is_empty() and Vector2(
+					wp.x - lane_pts[-1].x,
+					wp.y - lane_pts[-1].z).length() < 0.35:
+					continue
+				if not lane_pts.is_empty():
+					acc += Vector2(wp.x - lane_pts[-1].x,
+						wp.y - lane_pts[-1].z).length()
+				lane_pts.append(Vector3(wp.x, 0.0, wp.y))
+				cum.append(acc)
+			if lane_pts.size() >= 2 and acc > 12.0:
+				out.append({"pts": lane_pts, "cum": cum, "len": acc})
 	return out
 
 
@@ -175,6 +319,46 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 				built += 1
 			iz += 1
 		ix += 1
+	# --- gali life A (issue #418): khoka stall rows seated on the real
+	# gali polylines — beveled counters, striped awnings on poles and
+	# produce stacks (de-box vocabulary), yawed to each gali's angle,
+	# offset half-width + counter half-depth from the centreline so
+	# counters kiss the street edge (stall anchors share the geometry
+	# with the vendors and walker lanes).
+	var anchors := stall_anchors(center)
+	var woods := [Color(0.55, 0.40, 0.26), Color(0.48, 0.34, 0.22),
+			Color(0.60, 0.44, 0.28)]
+	var stripes := [Color(0.92, 0.30, 0.22), Color(0.95, 0.90, 0.80)]
+	var produce_cols := [Color(0.95, 0.55, 0.10), Color(0.90, 0.20, 0.20),
+			Color(0.25, 0.65, 0.25), Color(0.95, 0.85, 0.30)]
+	var pole_col := Color(0.35, 0.25, 0.16)
+	for a: Dictionary in anchors:
+		var pos: Vector3 = a["pos"]
+		var fwd: Vector2 = a["fwd"]
+		var depth: float = a["depth"]
+		var yaw := atan2(-fwd.x, fwd.y)
+		var ai: int = a["idx"]
+		var f3 := Vector3(fwd.x, 0.0, fwd.y)
+		var t3 := Vector3(fwd.y, 0.0, -fwd.x)
+		gm.add_bev_box(Vector3(2.6, 2.2, depth),
+				Vector3(pos.x, 1.1, pos.z), 0.35, woods[ai % 3], yaw)
+		var ax := pos + f3 * 0.45
+		for s2 in 2:
+			gm.add_bev_box(Vector3(3.0, 0.16, depth * 0.55),
+					ax + f3 * ((s2 - 0.5) * depth * 0.5)
+							+ Vector3(0.0, 2.55, 0.0),
+					0.04, stripes[(ai + s2) % 2], yaw)
+		for c2i in 2:
+			var pc := pos + f3 * (depth / 2.0 - 0.2) \
+					+ t3 * (1.3 if c2i == 0 else -1.3)
+			gm.add_bev_box(Vector3(0.16, 2.8, 0.16),
+					Vector3(pc.x, 1.4, pc.z), 0.05, pole_col, yaw)
+		for g2 in 2:
+			var gc := pos - f3 * 0.25 \
+					+ t3 * (0.6 if g2 == 0 else -0.6)
+			gm.add_bev_box(Vector3(1.0, 0.5, 0.9),
+					Vector3(gc.x, 2.45, gc.z), 0.08,
+					produce_cols[(ai + g2) % 4], yaw)
 	root.add_child(gm.build_node())
 
 	var am := ArrayMesh.new()

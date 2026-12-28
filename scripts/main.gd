@@ -380,8 +380,12 @@ func _ready() -> void:
 	# continuous busy belt rather than two thin pockets.
 	_peds.set_crowd_zone(_block_center(4, 7) + Vector3(6.0, 0.0, 0.0), 46.0)
 	_peds.set_crowd_zone(_block_center(5, 5), 40.0)
-	_peds.set_crowd_zone(_block_center(3, 7) + Vector3(0.0, 0.0, 6.0), 36.0)
-	_peds.set_crowd_zone(_block_center(2, 8) + Vector3(0.0, 0.0, -8.0), 40.0)
+	_peds.set_crowd_zone(_block_center(3, 7) + Vector3(0.0, 0.0, 6.0),
+			36.0, true)
+	_peds.set_crowd_zone(_block_center(2, 8) + Vector3(0.0, 0.0, -8.0),
+			40.0, true)
+	# Gali life A (issue #418): the real bazaar core — gali zone.
+	_peds.set_crowd_zone(_block_center(2, 7), 46.0, true)
 	_peds.set_crowd_zone(_block_center(9, 8) + Vector3(-11.0, 0.0, 0.0), 40.0)
 	# Street behaviors (issue #207): paan-eater pauses at the counters.
 	_peds.register_paan_counters(_paan_shops)
@@ -606,6 +610,11 @@ func _build_city() -> void:
 	# walkers gate at the plaza edge instead of crossing at curb height.
 	TrafficScript.ring_roads = OsmCityScript.ring_lanes(_block_center(5, 5))
 	PedestrianScript.plaza_masks = _osm_masks
+	# Gali life A (issue #418): walker lanes on the real gali geometry —
+	# the carved grid stops at the district mask, the galis carry
+	# their own sidewalk flow.
+	PedestrianScript.gali_lanes = OsmChandniScript.gali_walk_lanes(
+			_block_center(2, 7))
 	add_child(RoadsScript.build(WORLD, PITCH, ROAD, GRID + 1, _road_mat,
 			_osm_masks))
 	add_child(OsmCityScript.build_cp(_block_center(5, 5), _road_mat))
@@ -1338,20 +1347,21 @@ func _build_chandni_chowk(x: float, z: float) -> void:
 	_dist_box(Vector3(16.6, 0.5, 2.9), Vector3(street, 9.5, gate_z), cream)
 	for fx in [-6.0, 0.0, 6.0]:
 		_dist_box(Vector3(0.7, 1.1, 0.7), Vector3(street + fx, 12.6, gate_z), cream)
-	var zeds := [z - 12.0, z - 6.5, z + 14.5]
-	for i in zeds.size():
-		_stall(Vector3(street - 9.0, 0, zeds[i]), 1.0, i)
-		_stall(Vector3(street + 9.0, 0, zeds[i]), -1.0, i + 3)
+	# Gali life A (issue #418): the stall rows are re-seated onto the
+	# real OSM gali polylines (osm_chandni.gd stall anchors) — this
+	# procedural approach lane keeps its gate, shop rows and bunting
+	# but carries no stall counters of its own.
 	_add_building(Vector3(x - 11.5, 0, z - 8.0), Vector3(11.0, 7.0, 16.0), Color(0.82, 0.66, 0.45))
 	_dist_box(Vector3(11.4, 0.7, 16.4), Vector3(x - 11.5, 5.6, z - 8.0), cream)
 	_add_building(Vector3(x - 9.0, 0, z + 14.5), Vector3(16.0, 5.5, 5.0), Color(0.75, 0.55, 0.35))
 	_dist_box(Vector3(16.4, 0.6, 5.4), Vector3(x - 9.0, 4.4, z + 14.5), cream)
 	for bz in [z - 11.5, z - 4.0]:
 		_bunting(street, bz)
-	# Street behaviors (issue #207): stall vendors join the market lane —
-	# zone walkers converted to stationary hawkers with hawking accents.
+	# Street behaviors (issue #207 + #418): stall vendors stand at the
+	# seated gali stall anchors, hawking across the real streets.
 	if _peds != null:
-		_peds.station_hawkers(_hawker_spots)
+		_peds.station_hawkers(OsmChandniScript.hawker_spots(
+				_block_center(2, 7)))
 
 
 func _stall(pos: Vector3, face: float, idx: int) -> void:
@@ -2291,7 +2301,7 @@ func _process(delta: float) -> void:
 	if _onboarding != null and is_instance_valid(_onboarding) \
 				and player != null and is_instance_valid(player):
 		_onboarding.tick_beacon(player.global_position)
-	var cc := _block_center(4, 7)
+	var cc := _block_center(2, 7)
 	var ccd := Vector2(player.global_position.x - cc.x, player.global_position.z - cc.z).length()
 	if not _chandni_seen and ccd < 34.0:
 		_chandni_seen = true
@@ -3247,7 +3257,8 @@ func _build_landmarks() -> void:
 		{"name": "Connaught Place", "center": _block_center(5, 5), "spawn": _block_center(5, 5) + Vector3(14.0, 1.0, 14.0)},
 		{"name": "India Gate", "center": _block_center(5, 3), "spawn": _block_center(5, 3) + Vector3(8.0, 1.0, 15.0)},
 		{"name": "Purani Dilli Fort", "center": _block_center(3, 7), "spawn": _block_center(3, 7) + Vector3(0.0, 1.0, 13.5)},
-		{"name": "Chandni Chowk", "center": _block_center(4, 7), "spawn": _block_center(4, 7) + Vector3(6.0, 1.0, -14.0)},
+		{"name": "Chandni Chowk", "center": _block_center(2, 7),
+				"spawn": _block_center(2, 7) + Vector3(4.0, 1.0, 0.0)},
 		{"name": "Neighbourhood Park", "center": _block_center(8, 2), "spawn": _block_center(8, 2) + Vector3(0.0, 1.0, 12.0)},
 		{"name": "Police Station", "center": _block_center(7, 5), "spawn": _block_center(7, 5) + Vector3(0.0, 1.0, 14.0), "police": true},
 		{"name": "Hauz Khas", "center": _block_center(2, 8), "spawn": _block_center(2, 8) + Vector3(14.0, 1.0, 0.0)},
