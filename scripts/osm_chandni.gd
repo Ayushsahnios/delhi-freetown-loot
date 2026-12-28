@@ -42,6 +42,16 @@ const GREY := Color(0.70, 0.68, 0.62)
 const STALL_STEP := 7.5
 const STALL_CAP := 44
 const HAWKER_EVERY := 2
+## Gali life B (issue #419) slice 2: kerbside lanes for the cycle /
+## e-rickshaw crawl — the wide bazaar streets only, hugging the kerb
+## between the stall rows and the mid-roadway shopper lanes.
+const RICK_LANE_OFF := {"tertiary": 3.4, "unclassified": 2.1}
+## Overhead wire tangles (issue #419): poles in the along-street gaps
+## between stall seats, three sagging runs between same-side poles,
+## cross-street tangles every third station.
+const POLE_STEP := 15.0
+const POLE_H := 5.4
+const WIRE_DIP := 0.28
 
 
 ## Selected + clipped + scaled street set in map coordinates: [{"name",
@@ -137,7 +147,11 @@ static func stall_anchors(center: Vector3) -> Array:
 			continue
 		var hw: float = WIDTHS.get(cls, 3.0) / 2.0
 		var depth := 4.2 if cls == "tertiary" else 3.0
-		var half := depth / 2.0 + 0.25
+		# Slice-2 fix (issue #419): the seat offset is the street's
+		# half-width PLUS the counter half-depth — the docstring's own
+		# rule. Slice 1 dropped the hw term, so counters floated
+		# mid-roadway on the wide streets instead of lining the kerb.
+		var half := hw + depth / 2.0 + 0.25
 		var pts: Array[Vector2] = w["pts"]
 		var acc := 0.0
 		var next_at := 4.0
@@ -189,8 +203,13 @@ static func hawker_spots(center: Vector3) -> Array:
 	for i in range(0, anchors.size(), HAWKER_EVERY):
 		var a: Dictionary = anchors[i]
 		var fwd: Vector2 = a["fwd"]
-		out.append({"pos": a["pos"],
-			"face": Vector3(fwd.x, 0.0, fwd.y)})
+		# Slice-2 (issue #419): the vendor stands at the counter's
+		# street-side end — clear of the counter box — hawking across
+		# the gali, not inside the stall geometry.
+		var end := Vector2(fwd.y, -fwd.x) * 1.75
+		var p: Vector3 = a["pos"] + Vector3(end.x, 0.0, end.y) \
+				- Vector3(fwd.x, 0.0, fwd.y) * 0.55
+		out.append({"pos": p, "face": Vector3(fwd.x, 0.0, fwd.y)})
 	return out
 
 
@@ -247,6 +266,59 @@ static func gali_walk_lanes(center: Vector3) -> Array:
 	return out
 
 
+## Gali life B (issue #419) slice 2: kerbside lanes for the cycle /
+## e-rickshaw crawl — one per side of the wide bazaar streets only
+## (the narrow galis stay walking lanes), offset to hug the kerb
+## clear of the stall rows. World-space polylines with per-vertex
+## cumulative arc lengths, the same shape the walker lanes carry.
+static func traffic_lanes(center: Vector3) -> Array:
+	var lay := _layout()
+	if lay.is_empty():
+		return []
+	var c2 := Vector2(center.x, center.z)
+	var out: Array = []
+	for w: Dictionary in lay["ways"]:
+		var cls := String(w["cls"])
+		if not RICK_LANE_OFF.has(cls):
+			continue
+		var off: float = RICK_LANE_OFF[cls]
+		var pts: Array[Vector2] = w["pts"]
+		if pts.size() < 2:
+			continue
+		for side in [1.0, -1.0]:
+			var lane_pts: Array[Vector3] = []
+			var cum: Array = []
+			var acc := 0.0
+			for i in pts.size():
+				# averaged adjacent-segment normal, like the walker
+				# lanes: curved galis get smooth kerbside lanes
+				var n := Vector2.ZERO
+				if i > 0:
+					var d0 := pts[i] - pts[i - 1]
+					if d0.length() > 0.05:
+						n += Vector2(-d0.y, d0.x).normalized()
+				if i < pts.size() - 1:
+					var d1 := pts[i + 1] - pts[i]
+					if d1.length() > 0.05:
+						n += Vector2(-d1.y, d1.x).normalized()
+				if n.length() < 0.05:
+					continue
+				n = n.normalized() * (off * side)
+				var wp := c2 + pts[i] + n
+				if not lane_pts.is_empty() and Vector2(
+					wp.x - lane_pts[-1].x,
+					wp.y - lane_pts[-1].z).length() < 0.35:
+					continue
+				if not lane_pts.is_empty():
+					acc += Vector2(wp.x - lane_pts[-1].x,
+						wp.y - lane_pts[-1].z).length()
+				lane_pts.append(Vector3(wp.x, 0.0, wp.y))
+				cum.append(acc)
+			if lane_pts.size() >= 2 and acc > 25.0:
+				out.append({"pts": lane_pts, "cum": cum, "len": acc})
+	return out
+
+
 ## The old-city district: market ground, true-proportion gali strips
 ## and procedural market blocks — one untiered Node3D (two meshes).
 static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> Node3D:
@@ -291,6 +363,15 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 	var road_hw: Array = []
 	for w: Dictionary in ways:
 		road_hw.append(WIDTHS.get(String(w["cls"]), 3.0) / 2.0)
+	# wide bazaar streets (for the slice-2 painted boards): the
+	# block faces that front these get the vernacular sign boards
+	var wide: Array = []
+	for w: Dictionary in ways:
+		var clsw := String(w["cls"])
+		if clsw == "tertiary" or clsw == "unclassified":
+			wide.append({"pts": w["pts"],
+				"hw": WIDTHS.get(clsw, 3.0) / 2.0})
+	var boards := 0
 	var cell := 13.0
 	var pal := [CREAM, OCHRE, RED, GREY]
 	var built := 0
@@ -316,6 +397,56 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 					gm.add_bev_box(Vector3(fs * 0.55, 2.2, fs * 0.55),
 							Vector3(center.x + px, h + 1.1, center.z + pz),
 							0.4, GREY)
+				# Gali life B (issue #419) slice 2: painted trade boards on
+				# the block faces that front the wide bazaar streets —
+				# deep painted fields with a trim border and a trade
+				# pictogram (diya, scissors, cloth bolts, sweets, lotus):
+				# the vernacular board vocabulary, no real names.
+				if h >= 7.0 and rng.randf() < 0.5 and boards < 22 \
+						and not wide.is_empty():
+					var bp2 := Vector2(px, pz)
+					var best_d := 1.0e9
+					var bn := Vector2.ZERO
+					var bhw := 0.0
+					for ww in wide:
+						var wpts5: Array[Vector2] = ww["pts"]
+						for i5 in range(wpts5.size() - 1):
+							var s05 := wpts5[i5]
+							var s15 := wpts5[i5 + 1]
+							var sd5 := s15 - s05
+							var l25 := sd5.length_squared()
+							var tt5 := 0.0
+							if l25 > 0.0001:
+								tt5 = clampf((bp2 - s05).dot(sd5) / l25,
+										0.0, 1.0)
+							var cl5 := s05 + sd5 * tt5
+							var dd5 := bp2.distance_to(cl5)
+							if dd5 < best_d:
+								best_d = dd5
+								bn = (cl5 - bp2) / maxf(dd5, 0.001)
+								bhw = float(ww["hw"])
+					if best_d < bhw + 3.2 + fs * 0.71 + 2.2:
+						var dir5 := Vector3(bn.x, 0.0, bn.y)
+						var sup := fs * (absf(dir5.x) + absf(dir5.z)) / 2.0
+						var by := minf(h - 1.0, 4.7)
+						var bpos := Vector3(center.x + px, by,
+								center.z + pz) + dir5 * (sup + 0.06)
+						var yaw5 := atan2(dir5.x, dir5.z)
+						var fields := [Color(0.10, 0.16, 0.38),
+								Color(0.10, 0.30, 0.16),
+								Color(0.42, 0.10, 0.12),
+								Color(0.90, 0.86, 0.72)]
+						var bc: Color = fields[rng.randi() % fields.size()]
+						var trimc := Color(0.92, 0.88, 0.76) \
+								if bc.r < 0.5 else Color(0.15, 0.12, 0.08)
+						gm.add_bev_box(Vector3(2.1, 0.85, 0.09),
+								bpos, 0.02, bc, yaw5)
+						for edge in [-0.35, 0.35]:
+							gm.add_bev_box(Vector3(2.1, 0.09, 0.12),
+									bpos + Vector3(0.0, edge, 0.0),
+									0.02, trimc, yaw5)
+						_board_pictogram(gm, rng, bpos, yaw5)
+						boards += 1
 				built += 1
 			iz += 1
 		ix += 1
@@ -420,9 +551,86 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 				gm.add_mesh(wheel,
 						Transform3D(Basis(Vector3.UP, f3, t3),
 								wpos), wheel_col)
+	# --- Gali life B (issue #419) slice 2: overhead wire tangles.
+	# Poles stand in the along-street gaps midway between stall seats
+	# (at the counter depth line, so nothing overlaps); on the narrow
+	# walking galis they sit just past the kerb. Same-side poles carry
+	# three sagging runs; every third station ties the two sides of
+	# the gali together with a four-wire cross tangle.
+	var poles := 0
+	var wires := 0
+	var wire_col := Color(0.05, 0.05, 0.06)
+	var wpole_col := Color(0.40, 0.34, 0.28)
+	var pole_mesh := CylinderMesh.new()
+	pole_mesh.top_radius = 0.07
+	pole_mesh.bottom_radius = 0.10
+	pole_mesh.height = POLE_H
+	pole_mesh.radial_segments = 6
+	var arm_mesh := BoxMesh.new()
+	arm_mesh.size = Vector3(0.92, 0.07, 0.07)
+	for w: Dictionary in ways:
+		var cls5 := String(w["cls"])
+		var hw5: float = WIDTHS.get(cls5, 3.0) / 2.0
+		var wide5 := cls5 == "tertiary" or cls5 == "unclassified"
+		var depth5 := 4.2 if cls5 == "tertiary" else \
+				(3.0 if wide5 else 0.0)
+		var pole_off: float = hw5 + 0.25 + depth5 / 2.0 \
+				if wide5 else hw5 + 0.55
+		var pts5: Array[Vector2] = w["pts"]
+		var acc5 := 0.0
+		var next_pole := 7.75
+		var last: Array = [null, null]
+		var since_cross := 0
+		for i5 in range(pts5.size() - 1):
+			var p05 := pts5[i5]
+			var p15 := pts5[i5 + 1]
+			var seg5 := p05.distance_to(p15)
+			if seg5 < 0.05:
+				continue
+			var tan5 := (p15 - p05) / seg5
+			while acc5 + seg5 >= next_pole:
+				var t5 := (next_pole - acc5) / seg5
+				var at5 := p05 + (p15 - p05) * t5
+				var tops: Array = []
+				for s5 in [1.0, -1.0]:
+					var nrm5: Vector2 = Vector2(-tan5.y, tan5.x) * s5
+					var n35 := Vector3(nrm5.x, 0.0, nrm5.y)
+					var base5 := Vector3(
+							c2.x + at5.x + nrm5.x * pole_off,
+							POLE_H / 2.0,
+							c2.y + at5.y + nrm5.y * pole_off)
+					gm.add_mesh(pole_mesh, Transform3D(Basis(),
+							base5), wpole_col)
+					gm.add_mesh(arm_mesh, Transform3D(
+								Basis(n35, Vector3.UP,
+										Vector3(-nrm5.y, 0.0, nrm5.x)),
+								base5 + Vector3(0.0, POLE_H / 2.0 - 0.2,
+										0.0)), wpole_col)
+					var top5 := base5 + Vector3(0.0, POLE_H / 2.0, 0.0)
+					tops.append(top5)
+					var si5 := 0 if s5 > 0.0 else 1
+					if last[si5] != null:
+						var lp: Vector3 = last[si5]
+						for k5 in 3:
+							var o5 := Vector3(0.0, -0.13 * k5, 0.0) \
+									+ n35 * (0.34 * (k5 - 1))
+							_wire(gm, lp + o5, top5 + o5, wire_col, 0.22)
+							wires += 2
+					last[si5] = top5
+				since_cross += 1
+				if since_cross >= 3:
+					since_cross = 0
+					for k5 in 4:
+						var j5 := Vector3(0.0, -0.1 - 0.16 * k5, 0.0)
+						_wire(gm, tops[0] + j5, tops[1] + j5,
+								wire_col, 0.15 + 0.09 * k5)
+						wires += 2
+				poles += 2
+				next_pole += POLE_STEP
+			acc5 += seg5
 	root.add_child(gm.build_node())
-	print("[osm-chandni] district tris=%d stalls=%d lanes=ok" % [gm.tris,
-			anchors.size()])
+	print("[osm-chandni] district tris=%d stalls=%d poles=%d wires=%d boards=%d lanes=ok" % [gm.tris,
+			anchors.size(), poles, wires, boards])
 
 	var am := ArrayMesh.new()
 	_surface(am, gb, MeshTools.shared_material(EARTH))
@@ -432,6 +640,110 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 	roads_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(roads_mi)
 	return root
+
+
+## One sagging wire between two points (issue #419): two thin
+## 4-sided cylinders meeting at a dipped midpoint — the overhead
+## tangle look at a handful of triangles per run.
+static func _wire(gm, a: Vector3, b: Vector3, col: Color,
+		dip: float) -> void:
+	var mid := (a + b) / 2.0 - Vector3(0.0, dip, 0.0)
+	for pair in [[a, mid], [mid, b]]:
+		var p0: Vector3 = pair[0]
+		var p1: Vector3 = pair[1]
+		var d := p1 - p0
+		var l := d.length()
+		if l < 0.08:
+			continue
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.028
+		cyl.bottom_radius = 0.028
+		cyl.height = l
+		cyl.radial_segments = 4
+		var up := d / l
+		var x := up.cross(Vector3.UP)
+		if x.length_squared() < 0.001:
+			x = Vector3.RIGHT
+		else:
+			x = x.normalized()
+		var z := x.cross(up).normalized()
+		gm.add_mesh(cyl, Transform3D(Basis(x, up, z),
+				(p0 + p1) / 2.0), col)
+
+
+## One painted trade pictogram on a sign board (issue #419):
+## diya, tailor's scissors, cloth bolts, a sweets grid or a lotus,
+## drawn proud of the board face. Board-local frame: +Z faces the
+## street. No text — pictogram boards read at street distance and
+## dodge the SubViewport render trap under software GL.
+static func _board_pictogram(gm, rng: RandomNumberGenerator,
+		bpos: Vector3, yaw5: float) -> void:
+	var gold := Color(0.95, 0.78, 0.25)
+	var cream := Color(0.95, 0.92, 0.82)
+	var red := Color(0.85, 0.20, 0.15)
+	var pink := Color(0.88, 0.52, 0.60)
+	var bbase := Transform3D(Basis(Vector3.UP, yaw5), bpos)
+	var pict := rng.randi() % 5
+	if pict == 0:
+		# diya: shallow bowl + a tilted flame
+		var bowl := CylinderMesh.new()
+		bowl.top_radius = 0.17
+		bowl.bottom_radius = 0.10
+		bowl.height = 0.09
+		bowl.radial_segments = 8
+		gm.add_mesh(bowl, bbase * Transform3D(Basis(),
+				Vector3(0.0, -0.1, 0.07)), gold)
+		var flame := BoxMesh.new()
+		flame.size = Vector3(0.07, 0.2, 0.05)
+		gm.add_mesh(flame, bbase * Transform3D(
+				Basis(Vector3(0, 0, 1), 0.14),
+				Vector3(0.0, 0.1, 0.07)), red)
+	elif pict == 1:
+		# tailor's scissors: two crossed blades
+		var blade := BoxMesh.new()
+		blade.size = Vector3(0.08, 0.62, 0.05)
+		for b6 in [-1, 1]:
+			gm.add_mesh(blade, bbase * Transform3D(
+					Basis(Vector3(0, 0, 1), 0.55 * b6),
+					Vector3(0.0, 0.0, 0.07)), cream)
+	elif pict == 2:
+		# cloth bolts: two stacked horizontal rolls
+		var roll := CylinderMesh.new()
+		roll.top_radius = 0.085
+		roll.bottom_radius = 0.085
+		roll.height = 0.85
+		roll.radial_segments = 8
+		for r6 in 2:
+			gm.add_mesh(roll, bbase * Transform3D(
+					Basis(Vector3(0, 0, 1), PI / 2.0),
+					Vector3(0.0, -0.06 + 0.18 * r6,
+							0.08)), cream if r6 == 0 else red)
+	elif pict == 3:
+		# sweet box: a mithai grid
+		var cube := BoxMesh.new()
+		cube.size = Vector3(0.15, 0.15, 0.05)
+		for gx in 3:
+			for gy in 2:
+				gm.add_mesh(cube, bbase * Transform3D(
+							Basis(), Vector3(-0.3 + 0.3 * gx,
+							-0.08 + 0.27 * gy, 0.07)),
+						gold if (gx + gy) % 2 == 0 else red)
+	else:
+		# lotus: fanned petals + a centre disc
+		var petal := BoxMesh.new()
+		petal.size = Vector3(0.11, 0.28, 0.05)
+		for f6 in 5:
+			gm.add_mesh(petal, bbase * Transform3D(
+						Basis(Vector3(0, 0, 1), -0.44 + 0.22 * f6),
+						Vector3(0.0, 0.0, 0.07)), pink)
+		var disc := CylinderMesh.new()
+		disc.top_radius = 0.07
+		disc.bottom_radius = 0.07
+		disc.height = 0.05
+		disc.radial_segments = 8
+		gm.add_mesh(disc, bbase * Transform3D(
+					Basis(Vector3(1, 0, 0), PI / 2.0),
+					Vector3(0.0, 0.0, 0.08)), gold)
 
 
 ## Segment-point distance below `tol` — footprint/street overlap test.

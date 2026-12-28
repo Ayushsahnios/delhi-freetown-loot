@@ -60,6 +60,7 @@ const MeshTools := preload("res://scripts/meshtools.gd")
 const RoadsScript := preload("res://scripts/roads.gd")
 const OsmCityScript := preload("res://scripts/osm_city.gd")
 const OsmChandniScript := preload("res://scripts/osm_chandni.gd")
+const GaliTrafficScript := preload("res://scripts/gali_traffic.gd")
 const OsmRajpathScript := preload("res://scripts/osm_rajpath.gd")
 const FurnitureScript := preload("res://scripts/street_furniture.gd")
 const DressingScript := preload("res://scripts/delhi_dressing.gd")
@@ -227,6 +228,7 @@ var _char_states := {}
 var _switch_lock := 0.0
 var _switch_pending_release := false
 var _chandni_seen := false
+var _gali_ricks: Node3D = null
 var _weather: WeatherScript
 var _monsoon: MonsoonScript
 var _raingear: RainGearScript
@@ -620,6 +622,14 @@ func _build_city() -> void:
 	add_child(OsmCityScript.build_cp(_block_center(5, 5), _road_mat))
 	add_child(OsmChandniScript.build_chandni(_block_center(2, 7),
 			_road_mat))
+	# Gali life B (issue #419) slice 2: the bazaar crawl — cycle and
+	# e-rickshaws on the real gali lanes, gali speed, yielding to the
+	# player on foot. Own node: the galis sit inside the traffic
+	# carve-out, so the grid/ring fleet never runs here.
+	_gali_ricks = GaliTrafficScript.new()
+	_gali_ricks.name = "GaliRickshaws"
+	_gali_ricks.setup(_block_center(2, 7))
+	add_child(_gali_ricks)
 	# OSM Kartavya Path axis (issue #346 phase 3 slice 2): the
 	# ceremonial boulevard west of India Gate on the true extract
 	# geometry — the ~820 m axis polyline at its real tilt plus the
@@ -2050,6 +2060,8 @@ func _start_game(def: Dictionary, save: Dictionary = {}) -> void:
 				break
 	add_child(player)
 	_traffic.register_player(player)
+	if _gali_ricks != null:
+		_gali_ricks.register_player(player)
 	_monsoon.register_player(player)
 	_peds.register_player(player)
 	_wildlife.register_player(player)
