@@ -279,6 +279,17 @@ func _ready() -> void:
 		if look.x != INF:
 			p.look_at(Vector3(look.x, p.global_position.y, look.y),
 					Vector3.UP)
+		# Chase-anchor snap (issue #419 closeout): _cam_anchor eases
+		# toward the player at ~4.5/s from its first-boot spawn framing
+		# (spawn + 10 up / 17 back, refs #95), so a long-range --tp left
+		# the camera mid-flight near spawn for the whole settle window —
+		# every capture framed the spawn block instead of the destination
+		# (the acceptance-capture trap from the #419 handoff). Snap the
+		# anchor to the chase pose at the player's new block so the
+		# follow starts from the destination.
+		main.set("_cam_anchor", p.global_position
+				+ p.global_transform.basis.z * 5.5
+				+ Vector3(0.0, 2.7, 0.0))
 
 	# Refs #397 UI audit parking spots: stand the player where each
 	# prompt-carrying system can see them, before the settle window.
