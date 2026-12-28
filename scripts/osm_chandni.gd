@@ -332,6 +332,11 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 	var produce_cols := [Color(0.95, 0.55, 0.10), Color(0.90, 0.20, 0.20),
 			Color(0.25, 0.65, 0.25), Color(0.95, 0.85, 0.30)]
 	var pole_col := Color(0.35, 0.25, 0.16)
+	var fabric_cols := [Color(0.85, 0.20, 0.45), Color(0.15, 0.55, 0.60),
+			Color(0.95, 0.65, 0.15)]
+	var spice_cols := [Color(0.90, 0.65, 0.10), Color(0.75, 0.20, 0.10),
+			Color(0.35, 0.55, 0.20)]
+	var wheel_col := Color(0.30, 0.18, 0.10)
 	for a: Dictionary in anchors:
 		var pos: Vector3 = a["pos"]
 		var fwd: Vector2 = a["fwd"]
@@ -353,13 +358,71 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 					+ t3 * (1.3 if c2i == 0 else -1.3)
 			gm.add_bev_box(Vector3(0.16, 2.8, 0.16),
 					Vector3(pc.x, 1.4, pc.z), 0.05, pole_col, yaw)
-		for g2 in 2:
-			var gc := pos - f3 * 0.25 \
-					+ t3 * (0.6 if g2 == 0 else -0.6)
-			gm.add_bev_box(Vector3(1.0, 0.5, 0.9),
-					Vector3(gc.x, 2.45, gc.z), 0.08,
-					produce_cols[(ai + g2) % 4], yaw)
+		# Gali life B (issue #419) slice 1: per-stall typologies —
+		# sabzi produce stacks, fabric stalls with stacked cloth
+		# bolts and a front drape, spice stalls with sack mounds,
+		# and compact street-food carts with wheels at the counter
+		# ends. Deterministic roll per anchor index.
+		var typ := ai % 4
+		if typ == 0:
+			for g2 in 2:
+				var gc := pos - f3 * 0.25 \
+						+ t3 * (0.6 if g2 == 0 else -0.6)
+				gm.add_bev_box(Vector3(1.0, 0.5, 0.9),
+						Vector3(gc.x, 2.45, gc.z), 0.08,
+						produce_cols[(ai + g2) % 4], yaw)
+		elif typ == 1:
+			var bolt := CylinderMesh.new()
+			bolt.top_radius = 0.16
+			bolt.bottom_radius = 0.16
+			bolt.height = 1.05
+			bolt.radial_segments = 6
+			for b2 in 4:
+				var row := b2 % 3
+				var bp := pos + f3 * (-0.3 + 0.3 * row) \
+						+ t3 * (-0.45 + 0.45 * row) \
+						+ Vector3(0.0,
+								2.36 + (0.32 if b2 == 3 else 0.0), 0.0)
+				gm.add_mesh(bolt,
+						Transform3D(Basis(f3, t3, Vector3.UP), bp),
+						fabric_cols[b2 % 3])
+			var drape := BoxMesh.new()
+			drape.size = Vector3(0.95, 0.7, 0.06)
+			gm.add_mesh(drape,
+						Transform3D(Basis(Vector3.UP, yaw),
+								pos + f3 * (depth / 2.0 + 0.04)
+									+ Vector3(0.0, 1.8, 0.0)),
+						fabric_cols[(ai + 1) % 3])
+		elif typ == 2:
+			var sack := SphereMesh.new()
+			sack.radius = 0.5
+			sack.height = 1.0
+			sack.radial_segments = 6
+			sack.rings = 4
+			for s3i in 3:
+				var sp := pos - f3 * 0.2 \
+						+ t3 * (-0.55 + 0.55 * s3i)
+				gm.add_mesh(sack,
+						Transform3D(Basis().scaled(
+								Vector3(0.6, 0.52, 0.6)),
+								sp + Vector3(0.0, 2.45, 0.0)),
+						spice_cols[s3i])
+		else:
+			var wheel := CylinderMesh.new()
+			wheel.top_radius = 0.34
+			wheel.bottom_radius = 0.34
+			wheel.height = 0.09
+			wheel.radial_segments = 8
+			for w2 in 2:
+				var wpos := pos + f3 * 0.12 \
+						+ t3 * (1.55 if w2 == 0 else -1.55) \
+						+ Vector3(0.0, 0.36, 0.0)
+				gm.add_mesh(wheel,
+						Transform3D(Basis(Vector3.UP, f3, t3),
+								wpos), wheel_col)
 	root.add_child(gm.build_node())
+	print("[osm-chandni] district tris=%d stalls=%d lanes=ok" % [gm.tris,
+			anchors.size()])
 
 	var am := ArrayMesh.new()
 	_surface(am, gb, MeshTools.shared_material(EARTH))
