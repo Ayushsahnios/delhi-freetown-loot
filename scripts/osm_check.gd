@@ -5,6 +5,7 @@ extends Node
 ## axis is present under its current name. Exit 0 = PASS.
 
 const OsmStreets = preload("res://scripts/osm_streets.gd")
+const OsmCity = preload("res://scripts/osm_city.gd")
 
 var report: Array[String] = []
 var fails := 0
@@ -35,6 +36,7 @@ func _ready() -> void:
 	var inner: Dictionary = OsmStreets.find_ring(cp, "Inner Circle")
 	var outer: Dictionary = OsmStreets.find_ring(cp, "Outer Circle")
 	var middle: Dictionary = OsmStreets.find_ring(cp, "Middle Circle")
+	var ex_radii := {}
 	## True proportions, measured from the extract: the Inner Circle
 	## road sits at ~125 m radius (the colonnade walkways just inside
 	## it), Middle ~228 m, Outer ~317 m — the real CP outer circle is
@@ -50,6 +52,7 @@ func _ready() -> void:
 		var m: Dictionary = OsmStreets.ring_metrics(ring)
 		report.append("CP %s: radius %.0f m, roundness %.2f, %d pts"
 				% [label, m["radius"], m["roundness"], m["pts"]])
+		ex_radii[label] = float(m["radius"])
 		if m["radius"] < pair[2] or m["radius"] > pair[3]:
 			_fail("CP %s radius %.0f m outside the true band %s-%s"
 					% [label, m["radius"], pair[2], pair[3]])
@@ -61,6 +64,24 @@ func _ready() -> void:
 		if m["roundness"] < float(floors[label]):
 			_fail("CP %s ring roundness %.2f — not a circle" %
 					[label, m["roundness"]])
+	# Phase 3 acceptance guard: the in-game CP rings keep the extract's
+	# true proportions — radii ratios are scale-free, so they must carry
+	# through the map-scale rebuild (the rings are regularized to mean
+	# radius, but the ratios between them are the real proportions).
+	var game_r: Dictionary = OsmCity.ring_radii()
+	if game_r.is_empty():
+		_fail("in-game CP ring layout did not build")
+	elif ex_radii.size() == 3:
+		var ex_out := float(ex_radii["Outer"])
+		var ig_out := float(game_r["outer"])
+		for pair in [["Inner", "inner"], ["Middle", "middle"]]:
+			var ex_q := float(ex_radii[pair[0]]) / ex_out
+			var ig_q := float(game_r[pair[1]]) / ig_out
+			report.append("CP %s/outer ratio: extract %.3f vs in-game %.3f"
+					% [pair[0], ex_q, ig_q])
+			if absf(ig_q - ex_q) > 0.03:
+				_fail("CP %s ring lost the true proportion (in-game "
+						+ "ratio %.3f vs extract %.3f)" % [pair[0], ig_q, ex_q])
 	# Radial roads: the spokes exist.
 	if OsmStreets.find_named(cp, "Radial Road").is_empty():
 		_fail("CP radial roads missing from the extract")
