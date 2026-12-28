@@ -124,6 +124,12 @@ static var crowd_scale := 1.0
 ## sidewalk height. Set by main.gd before setup (the same masks as
 ## traffic.gd's no_go).
 static var plaza_masks: Array = []
+## Gali life A (issue #418): walker lanes on the real OSM gali
+## geometry (osm_chandni.gd gali_walk_lanes). The carved grid stops
+## at the district mask — the galis are their own street net, so
+## gali-flagged crowd zones seat their shoppers directly on the
+## lanes and the seated stalls' vendors stand at the anchors.
+static var gali_lanes: Array = []
 ## Issue 291 Phase 2 — the walker fleet rides the auto-picked Worker
 ## pair (women first: the female flag below keys off "not the last
 ## model", so the ordering carries the identity rolls). The legacy
@@ -196,7 +202,8 @@ func _pair_up() -> void:
 				rig.talking = true
 
 
-func set_crowd_zone(center: Vector3, radius: float) -> void:
+func set_crowd_zone(center: Vector3, radius: float,
+		gali := false) -> void:
 	## Crowd density boost: ZONE_EXTRA extra shoppers walk the sidewalk
 	## lines around each registered zone while the player is nearby; they
 	## sleep (and cost nothing) when every zone is far away. Districts
@@ -204,7 +211,7 @@ func set_crowd_zone(center: Vector3, radius: float) -> void:
 	## the squad 18 -> 40: with the 26 ambient walkers a busy strip now
 	## carries ~66 bodies (~+50%) instead of 44, using the same recycler
 	## and identity seeds — no new models.
-	_zones.append({"c": center, "r": radius})
+	_zones.append({"c": center, "r": radius, "gali": gali})
 
 
 func set_life_pattern(night: float, rush: float, keep: float) -> void:
@@ -418,6 +425,18 @@ func _walk_tick(v: Dictionary, delta: float) -> void:
 		if v.pcd <= 0.0:
 			_begin_pause(v)
 			return
+	# Gali life A (issue #418): lane walkers amble their gali edge
+	# lanes — arc-length travel, turn back at the lane ends.
+	if v.lane >= 0:
+		v.t += v.dir * v.speed * delta
+		var lmax: float = gali_lanes[v.lane]["len"]
+		if v.t < 0.0 or v.t > lmax:
+			v.dir = -v.dir
+			v.t = clampf(v.t, 0.0, lmax)
+		_apply_lane(v)
+		_face(v, v.ltan * v.dir)
+		v.phase += delta * v.speed * 2.6
+		return
 	v.t += v.dir * v.speed * delta
 	if absf(v.t) > _world / 2.0 + 20.0:
 		v.dir = -v.dir
@@ -501,8 +520,12 @@ func _begin_pause(v: Dictionary) -> void:
 		_face(v, Vector3(counter.x - v.pos.x, 0.0, counter.z - v.pos.z))
 	else:
 		v.pkind = "window"
-		var side: float = signf(v.road - _nearest_line(v.road))
-		_face(v, Vector3(side, 0.0, 0.0) if v.along_z else Vector3(0.0, 0.0, side))
+		if v.lane >= 0:
+			# gali shopper: study the stall row across the lane
+			_face(v, v.ltan * (1.0 if _rng.randf() < 0.5 else -1.0))
+		else:
+			var side: float = signf(v.road - _nearest_line(v.road))
+			_face(v, Vector3(side, 0.0, 0.0) if v.along_z else Vector3(0.0, 0.0, side))
 	v.pause = _rng.randf_range(PAUSE_MIN, PAUSE_MAX)
 
 
@@ -754,6 +777,11 @@ func _flee_tick(v: Dictionary, delta: float) -> void:
 		v.pos += mv * delta
 		v.phase += delta * REJOIN_SPEED * 2.6
 		_face(v, mv)
+		if v.lane >= 0:
+			# gali walker: rejoin the lane, not the carved grid
+			if v.rejoin > 1.0:
+				_snap_to_lane(v)
+			return
 		var near := _nearest_sidewalk(v.pos)
 		if near["dist"] < 1.6 or v.rejoin > REJOIN_LIMIT:
 			_snap_to_sidewalk(v)
@@ -784,11 +812,84 @@ func _snap_to_sidewalk(v: Dictionary) -> void:
 		_pair_snap(_peds[v.pair], v)
 
 
+func _place_on_lane(v: Dictionary) -> void:
+	## Gali life A (issue #418): seat a crowd shopper on a random gali
+	## walker lane — arc-length spawn anywhere along it.
+	var li := _rng.randi_range(0, gali_lanes.size() - 1)
+	v.lane = li
+	v.t = _rng.randf() * float(gali_lanes[li]["len"])
+	v.dir = 1 if _rng.randf() < 0.5 else -1
+	v.speed = _roll_speed(v)
+	v.panic = 0.0
+	v.rejoin = 0.0
+	v.cd = _rng.randf_range(0.5, 2.5)
+	_clear_pause(v)
+	_apply_lane(v)
+	v.visible = true
+	if v.node != null:
+		v.node.visible = true
+
+
+func _apply_lane(v: Dictionary) -> void:
+	## Position a lane walker at arc length v.t on its gali lane.
+	var lane: Dictionary = gali_lanes[v.lane]
+	var pts: Array = lane["pts"]
+	var cum: Array = lane["cum"]
+	var t: float = clampf(v.t, 0.0, float(lane["len"]))
+	var i := 0
+	while i < cum.size() - 2 and float(cum[i + 1]) < t:
+		i += 1
+	var seg := maxf(float(cum[i + 1]) - float(cum[i]), 0.001)
+	var f: float = clampf((t - float(cum[i])) / seg, 0.0, 1.0)
+	var a: Vector3 = pts[i]
+	var b: Vector3 = pts[i + 1]
+	v.pos = a.lerp(b, f)
+	v.pos.y = 0.0
+	if b.distance_to(a) > 0.001:
+		v.ltan = (b - a).normalized()
+
+
+func _snap_to_lane(v: Dictionary) -> void:
+	## Nearest arc point on the nearest gali lane — the lane walker's
+	## rejoin target after a panic scatter.
+	var best_l := -1
+	var best_t := 0.0
+	var best_d := INF
+	for li in gali_lanes.size():
+		var lane: Dictionary = gali_lanes[li]
+		var pts: Array = lane["pts"]
+		for i in range(pts.size() - 1):
+			var a: Vector3 = pts[i]
+			var b: Vector3 = pts[i + 1]
+			var ab := b - a
+			var l2 := ab.length_squared()
+			if l2 < 0.0001:
+				continue
+			var tt := clampf((v.pos - a).dot(ab) / l2, 0.0, 1.0)
+			var c := a + ab * tt
+			var d := c.distance_to(v.pos)
+			if d < best_d:
+				best_d = d
+				best_l = li
+				best_t = float(lane["cum"][i]) + ab.length() * tt
+	if best_l < 0:
+		_snap_to_sidewalk(v)
+		return
+	v.lane = best_l
+	v.t = best_t
+	v.dir = 1 if _rng.randf() < 0.5 else -1
+	v.speed = _roll_speed(v)
+	v.panic = 0.0
+	v.rejoin = 0.0
+	_apply_lane(v)
+
+
 # ---------------------------------------------------------------- helpers
 
 func _place(v: Dictionary) -> void:
 	## (Re)spawn on a random sidewalk line, biased around the player but far
 	## enough away that nothing pops into view.
+	v.lane = -1
 	v.along_z = _rng.randf() < 0.5
 	var i := _rng.randi_range(0, _roads - 1)
 	v.road = _line_at(i) + (1.0 if _rng.randf() < 0.5 else -1.0) * _offset()
@@ -841,9 +942,20 @@ func _place_hawker(v: Dictionary) -> void:
 	## (issue #207). Grounded like every other walker; never recycled —
 	## they hold the spot until the bazaar thins for the night.
 	var spot: Dictionary = v.hawker
-	v.pos = Vector3(spot["pos"].x + spot["face"] * HAWKER_STAND, 0.0,
-			spot["pos"].z + _rng.randf_range(-1.1, 1.1))
-	_face(v, Vector3(spot["face"], 0.0, 0.0))
+	# Gali life A (issue #418): gali stall spots carry a Vector3 face
+	# (perpendicular to the real gali centreline); the old procedural
+	# lane spots keep the +/-1 x-axis float.
+	if typeof(spot["face"]) == TYPE_VECTOR3:
+		var fwd: Vector3 = spot["face"]
+		var tangent := Vector3(fwd.z, 0.0, -fwd.x)
+		v.pos = spot["pos"] + fwd * HAWKER_STAND \
+				+ tangent * _rng.randf_range(-0.9, 0.9)
+		v.pos.y = 0.0
+		_face(v, fwd)
+	else:
+		v.pos = Vector3(spot["pos"].x + spot["face"] * HAWKER_STAND, 0.0,
+				spot["pos"].z + _rng.randf_range(-1.1, 1.1))
+		_face(v, Vector3(spot["face"], 0.0, 0.0))
 	v.pause = 0.0
 	v.panic = 0.0
 	v.rejoin = 0.0
@@ -872,6 +984,10 @@ func _place_zone(v: Dictionary) -> void:
 		_place_hawker(v)
 		return
 	var zone: Dictionary = _zones[_rng.randi_range(0, _zones.size() - 1)]
+	if bool(zone.get("gali", false)) and not gali_lanes.is_empty():
+		_place_on_lane(v)
+		return
+	v.lane = -1
 	var zc: Vector3 = zone["c"]
 	var zr: float = zone["r"]
 	v.along_z = _rng.randf() < 0.5
@@ -1050,6 +1166,7 @@ func _new_ped(zone: bool) -> Dictionary:
 		"phone": false, "pause": 0.0, "pkind": "", "pcd": 0.0, "hawker": {},
 		"age": "adult", "street": "",
 		"pair": -1, "lead": true, "side": 1.0, "bseat": null,
+		"lane": -1, "ltan": Vector3(0.0, 0.0, 1.0),
 		"knock": 0.0,
 		"barrived": false, "bgo": Vector3.ZERO,
 	}

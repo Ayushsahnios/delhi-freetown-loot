@@ -70,7 +70,6 @@ const NEON := [
 static func build(world: float, pitch: float, road_w: float) -> Node3D:
 	var cc := _block_center(world, pitch, road_w, Vector2i(4, 7))  # Chandni Chowk
 	var cp := _block_center(world, pitch, road_w, Vector2i(5, 5))  # Connaught Place
-	var pd := _block_center(world, pitch, road_w, Vector2i(3, 7))  # Purani Dilli
 	var street: float = cc.x + 6.0
 	var cz: float = cc.y
 
@@ -79,29 +78,27 @@ static func build(world: float, pitch: float, road_w: float) -> Node3D:
 
 	# -- one-off merged mesh: stall dressing + signs ---------------
 	var b := MeshTools.new()
-	var stall_x := [street - 9.0, street + 9.0]
-	var zeds := [cz - 12.0, cz - 6.5, cz + 14.5]
-	for side in 2:
-		for i in 3:
-			_dress_stall(b, Vector3(stall_x[side], 0, zeds[i]),
-					1.0 if side == 0 else -1.0, side * 3 + i)
-	_signage_variety(b, cc, pd)
+	# Gali life A (issue #418): the bazaar stall rows are re-seated
+	# onto the real OSM gali polylines (osm_chandni.gd stall anchors)
+	# — the procedural approach lane keeps its gate, shop rows and
+	# wiring, but no stall counters or dressing of its own.
+	_signage_variety(b, cc)
 	# Issue 163: sagging overhead cable bundles crossing the bazaar
-	# lane and running the Purani Dilli shop faces — the reference's
-	# tangled-wire ceiling. Thin shadow-free boxes in the merged mesh,
-	# well above head height, so no colliders needed.
+	# lane — the reference's tangled-wire ceiling. Thin shadow-free
+	# boxes in the merged mesh, well above head height, so no
+	# colliders needed. (The Purani Dilli strip's bundles went with
+	# the block — that ground is the OSM district now, issue #418.)
 	for span: Dictionary in [
 		{"a": Vector3(street - 11.9, 6.15, cz - 9.5), "to": Vector3(street - 6.9, 6.15, cz - 9.5)},
 		{"a": Vector3(street - 11.9, 6.35, cz - 2.0), "to": Vector3(street - 6.9, 6.30, cz - 2.0)},
 		{"a": Vector3(street - 11.9, 6.05, cz + 8.5), "to": Vector3(street - 6.9, 6.15, cz + 8.5)},
-		{"a": Vector3(pd.x - 5.0, 6.05, pd.y - 16.05), "to": Vector3(pd.x + 5.0, 5.95, pd.y - 16.05)},
 	]:
 		_cable_sag(b, span["a"], span["to"])
 	var mi := MeshInstance3D.new()
 	mi.mesh = b.build_mesh()
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(mi)
-	root.add_child(_neon_node(cc, pd))
+	root.add_child(_neon_node(cc))
 
 	# -- repeated props: multimesh + collider per instance ----------
 	var scoots: Array[Transform3D] = [
@@ -111,17 +108,12 @@ static func build(world: float, pitch: float, road_w: float) -> Node3D:
 		_scoot_xf(street + 5.4, cz - 8.8, -PI / 2.0 + 0.1),
 		# CP colonnade gaps (angle 22.5 deg + 45k, radius 13.4).
 		_gap_xf(cp, 0, 0.0), _gap_xf(cp, 2, -0.8),
-		# Purani Dilli shop strip, facing the wall.
-		_scoot_xf(pd.x + 5.5, pd.y - 15.3, PI + 0.12),
 		# Issue 163 density pass: fill the long gaps along the bazaar
-		# lane edges (west z +6.8/+12.2, east z +2.4/+11.0) and add a
-		# parked pair on the Purani Dilli strip + its west kerb.
+		# lane edges (west z +6.8/+12.2, east z +2.4/+11.0).
 		_scoot_xf(street - 5.7, cz + 6.8, PI / 2.0 + 0.05),
 		_scoot_xf(street - 5.7, cz + 12.2, PI / 2.0 - 0.07),
 		_scoot_xf(street + 5.5, cz + 2.4, -PI / 2.0 + 0.06),
 		_scoot_xf(street + 5.6, cz + 11.0, -PI / 2.0 - 0.05),
-		_scoot_xf(pd.x + 5.5, pd.y - 12.0, PI - 0.10),
-		_scoot_xf(pd.x - 5.4, pd.y - 15.6, 0.08),
 	]
 	var bikes: Array[Transform3D] = [
 		# Bazaar: against the west shop wall near the gate, and the
@@ -129,64 +121,50 @@ static func build(world: float, pitch: float, road_w: float) -> Node3D:
 		Transform3D(Basis(Vector3.UP, 0.10), Vector3(street - 11.3, 0.10, cz - 13.2)),
 		Transform3D(Basis(Vector3.UP, -PI / 2.0 + 0.08),
 				Vector3(street - 6.15, 0.10, cz + 14.6)),
-		# CP colonnade gap (202.5 deg) and Purani Dilli west corner.
-		_gap_xf(cp, 4, 0.0), Transform3D(Basis(Vector3.UP, 0.06),
-				Vector3(pd.x - 11.4, Roads.CURB_H, pd.y - 15.1)),
-		# Issue 163: west wall of the bazaar lane mid-stretch, and a
-		# second wall-leaning bike on the Purani Dilli strip.
+		# CP colonnade gap (202.5 deg).
+		_gap_xf(cp, 4, 0.0),
+		# Issue 163: west wall of the bazaar lane mid-stretch.
 		Transform3D(Basis(Vector3.UP, PI / 2.0 - 0.04),
 				Vector3(street - 6.2, 0.10, cz + 8.4)),
-		Transform3D(Basis(Vector3.UP, PI - 0.08),
-				Vector3(pd.x + 5.7, Roads.CURB_H, pd.y - 13.4)),
 	]
 	var crates: Array[Transform3D] = [
 		# Stall ends on the bazaar lane.
 		Transform3D(Basis(Vector3.UP, 0.2), Vector3(street - 9.0, 0.10, cz - 3.6)),
 		Transform3D(Basis(Vector3.UP, -0.15), Vector3(street + 10.1, 0.10, cz - 15.8)),
-		# CP colonnade gap (292.5 deg) + Purani Dilli near the dhaba.
-		_gap_xf(cp, 6, 0.0), Transform3D(Basis(Vector3.UP, 0.3),
-				Vector3(pd.x + 13.0, Roads.CURB_H, pd.y - 15.4)),
-		# Issue 163: another stall-end stack, CP gap 247.5 deg, and a
-		# PD strip kerb stack between the dhaba and the corner crates.
+		# CP colonnade gap (292.5 deg).
+		_gap_xf(cp, 6, 0.0),
+		# Issue 163: another stall-end stack and CP gap 247.5 deg.
 		Transform3D(Basis(Vector3.UP, -0.25), Vector3(street + 9.9, 0.10, cz + 4.2)),
 		_gap_xf(cp, 5, 0.4),
-		Transform3D(Basis(Vector3.UP, 0.18),
-				Vector3(pd.x + 8.2, Roads.CURB_H, pd.y - 15.7)),
 	]
 	var sacks: Array[Transform3D] = [
 		# Spice sacks at the stall counters' lane-side corners.
 		Transform3D(Basis(Vector3.UP, 0.0), Vector3(street - 7.2, 0.10, cz - 10.6)),
 		Transform3D(Basis(Vector3.UP, 0.4), Vector3(street + 7.0, 0.10, cz - 7.5)),
 		Transform3D(Basis(Vector3.UP, -0.3), Vector3(street - 6.7, 0.10, cz + 11.5)),
-		# Issue 163: a fourth stall corner on the bazaar lane and a
-		# PD strip stack beside the new crate row.
+		# Issue 163: a fourth stall corner on the bazaar lane.
 		Transform3D(Basis(Vector3.UP, 0.22), Vector3(street + 7.1, 0.10, cz - 12.6)),
-		Transform3D(Basis(Vector3.UP, -0.18),
-				Vector3(pd.x + 6.6, Roads.CURB_H, pd.y - 14.1)),
 	]
 	var trays: Array[Transform3D] = [
 		# Chai point beside the bazaar chai stall + CP gap tray.
 		Transform3D(Basis(Vector3.UP, -0.6), Vector3(street + 2.0, 0.10, cz + 5.5)),
 		_gap_xf(cp, 0, 1.2),
-		# Issue 163: chai points on the Purani Dilli strip and the CP
-		# colonnade's far side (337.5 deg gap).
-		Transform3D(Basis(Vector3.UP, 0.5),
-				Vector3(pd.x + 3.4, Roads.CURB_H, pd.y - 14.9)),
+		# Issue 163: chai point on the CP colonnade's far side
+		# (337.5 deg gap).
 		_gap_xf(cp, 7, -0.4),
 	]
 
-	_prop(root, _scooter_mesh(SCOOTER_REDC), [scoots[0], scoots[4], scoots[5]],
+	_prop(root, _scooter_mesh(SCOOTER_REDC), [scoots[0], scoots[4]],
 			Vector3(0.7, 1.1, 1.5))
-	_prop(root, _scooter_mesh(SCOOTER_BLACK), [scoots[1], scoots[2], scoots[7]],
+	_prop(root, _scooter_mesh(SCOOTER_BLACK), [scoots[1], scoots[2], scoots[6]],
 			Vector3(0.7, 1.1, 1.5))
-	_prop(root, _scooter_mesh(SCOOTER_BLUE), [scoots[3], scoots[8]],
+	_prop(root, _scooter_mesh(SCOOTER_BLUE), [scoots[3], scoots[7]],
 			Vector3(0.7, 1.1, 1.5))
-	_prop(root, _scooter_mesh(SCOOTER_CREAM),
-			[scoots[6], scoots[9], scoots[10], scoots[11]],
+	_prop(root, _scooter_mesh(SCOOTER_CREAM), [scoots[5], scoots[8]],
 			Vector3(0.7, 1.1, 1.5))
-	_prop(root, _bicycle_mesh(BIKE_RED), [bikes[0], bikes[2], bikes[5]],
+	_prop(root, _bicycle_mesh(BIKE_RED), [bikes[0], bikes[2]],
 			Vector3(1.7, 1.2, 0.6))
-	_prop(root, _bicycle_mesh(BIKE_BLUE), [bikes[1], bikes[3], bikes[4]],
+	_prop(root, _bicycle_mesh(BIKE_BLUE), [bikes[1], bikes[3]],
 			Vector3(1.7, 1.2, 0.6))
 	# Issue 293 market-goods slice: the bazaar/kerb crate stacks swap
 	# from box-assembled wood stacks to KayKit Restaurant Bits CC0
@@ -196,8 +174,8 @@ static func build(world: float, pitch: float, road_w: float) -> Node3D:
 	# _crate_mesh stays as the automatic fallback if a glTF ever fails
 	# to load.
 	var crate_kinds := {
-		"carrots": [crates[0], crates[5]],
-		"onions": [crates[1], crates[6]],
+		"carrots": [crates[0]],
+		"onions": [crates[1]],
 		"potatoes": [crates[2]],
 		"tomatoes": [crates[3]],
 		"lettuce": [crates[4]],
@@ -219,7 +197,7 @@ static func build(world: float, pitch: float, road_w: float) -> Node3D:
 				Vector3(0.8, 1.0, 0.8))
 	_prop(root, _sack_mesh(JUTE), [sacks[0], sacks[2], sacks[3]],
 			Vector3(1.3, 0.9, 1.0))
-	_prop(root, _sack_mesh(JUTE_DARK), [sacks[1], sacks[4]],
+	_prop(root, _sack_mesh(JUTE_DARK), [sacks[1]],
 			Vector3(1.3, 0.9, 1.0))
 	var cc0_tray := _cc0_tray_mesh()
 	if cc0_tray != null:
@@ -240,8 +218,6 @@ static func build(world: float, pitch: float, road_w: float) -> Node3D:
 	# pattern as everything else.
 	_prop(root, _drum_mesh(), [
 		Transform3D(Basis(Vector3.UP, 0.3), Vector3(street - 4.9, 0.10, cz - 15.2)),
-		Transform3D(Basis(Vector3.UP, -0.5),
-				Vector3(pd.x - 8.2, Roads.CURB_H, pd.y - 15.8)),
 	], Vector3(1.5, 0.95, 1.1))
 	_prop(root, _charpai_mesh(), [
 		Transform3D(Basis(Vector3.UP, 0.12), Vector3(street - 10.9, 0.10, cz + 8.0)),
@@ -302,7 +278,7 @@ static func _strand(b: MeshTools, at: Vector3, a: Color, c: Color) -> void:
 				Vector3(at.x, 5.40 - 0.16 * k, at.z), a if k % 2 == 0 else c)
 
 
-static func _signage_variety(b: MeshTools, cc: Vector2, pd: Vector2) -> void:
+static func _signage_variety(b: MeshTools, cc: Vector2) -> void:
 	## Neon backboards + brackets (tubes are separate emissive meshes)
 	## and small perpendicular hanging boards. Board faces stay clear of
 	## the #131 painted boards (offset in z / y).
@@ -314,10 +290,6 @@ static func _signage_variety(b: MeshTools, cc: Vector2, pd: Vector2) -> void:
 	# Bazaar south shop row (face +X, lower parapet).
 	b.add_box(Vector3(0.10, 0.40, 1.5), Vector3(street - 6.95, 4.85, cc.y + 14.9),
 			BACKBOARD)
-	# Purani Dilli shop strip (face -Z), between the painted boards.
-	for nx in [pd.x + 4.0, pd.x - 4.0]:
-		b.add_box(Vector3(1.7, 0.42, 0.10), Vector3(nx, 5.20, pd.y - 16.62),
-				BACKBOARD)
 	# Perpendicular hanging boards on bracket arms: the arm anchors on
 	# the wall face and the board hangs at its tip. Local +Z is "out
 	# from the wall" once yawed (bazaar walls face +X, PD faces -Z).
@@ -325,7 +297,6 @@ static func _signage_variety(b: MeshTools, cc: Vector2, pd: Vector2) -> void:
 		{"p": Vector3(street - 12.0, 3.55, cc.y - 10.5), "yaw": PI / 2.0, "out": 1.0},
 		{"p": Vector3(street - 12.0, 3.55, cc.y - 5.0), "yaw": PI / 2.0, "out": 1.0},
 		{"p": Vector3(street - 7.0, 3.30, cc.y + 14.9), "yaw": PI / 2.0, "out": 1.0},
-		{"p": Vector3(pd.x - 5.0, 3.45, pd.y - 17.0), "yaw": 0.0, "out": -1.0},
 	]:
 		var xf := Transform3D(Basis(Vector3.UP, hb["yaw"]), hb["p"])
 		var o: float = hb["out"]
@@ -343,7 +314,7 @@ static func _signage_variety(b: MeshTools, cc: Vector2, pd: Vector2) -> void:
 				Vector3(o * 0.045, 0.02, o * 0.42)), Color(0.15, 0.12, 0.10))
 
 
-static func _neon_node(cc: Vector2, pd: Vector2) -> Node3D:
+static func _neon_node(cc: Vector2) -> Node3D:
 	## The emissive neon tubes — one merged mesh + material per color,
 	## glowing day and night (energy 1.1). Sits in front of the
 	## backboards built above.
@@ -353,8 +324,6 @@ static func _neon_node(cc: Vector2, pd: Vector2) -> Node3D:
 		{"c": 1, "p": Vector3(street - 11.88, 5.10, cc.y - 3.5), "yaw": 0.0},
 		{"c": 2, "p": Vector3(street - 11.88, 5.10, cc.y + 1.5), "yaw": 0.0},
 		{"c": 3, "p": Vector3(street - 6.88, 4.85, cc.y + 14.9), "yaw": 0.0},
-		{"c": 0, "p": Vector3(pd.x + 4.0, 5.20, pd.y - 16.72), "yaw": PI / 2.0},
-		{"c": 1, "p": Vector3(pd.x - 4.0, 5.20, pd.y - 16.72), "yaw": PI / 2.0},
 	]
 	var root := Node3D.new()
 	root.name = "NeonSigns"

@@ -6,6 +6,7 @@ extends Node
 
 const OsmStreets = preload("res://scripts/osm_streets.gd")
 const OsmCity = preload("res://scripts/osm_city.gd")
+const OsmChandni = preload("res://scripts/osm_chandni.gd")
 
 var report: Array[String] = []
 var fails := 0
@@ -96,6 +97,45 @@ func _ready() -> void:
 	report.append("CC galis=%d total_roads=%d" % [galis, cc.roads.size()])
 	if galis < 12:
 		_fail("Chandni Chowk lost its galis (%d named)" % galis)
+
+	# Gali life A (issue #418): bazaar content seated on the real gali
+	# geometry — stall rows line the gali edges (never mid-street),
+	# walker lanes run the galis, vendor posts sit at the anchors.
+	var cc_c := Vector3(500.0, 0.0, 500.0)
+	var anchors: Array = OsmChandni.stall_anchors(cc_c)
+	var spots: Array = OsmChandni.hawker_spots(cc_c)
+	var gl_lanes: Array = OsmChandni.gali_walk_lanes(cc_c)
+	if anchors.size() < 20:
+		_fail("gali stall seating too thin (%d anchors)" % anchors.size())
+	if spots.size() < 10:
+		_fail("gali vendor posts too thin (%d spots)" % spots.size())
+	if gl_lanes.size() < 20:
+		_fail("gali walker lanes too thin (%d lanes)" % gl_lanes.size())
+	var lay: Dictionary = OsmChandni._layout()
+	var ways: Array = lay["ways"]
+	var floating := 0
+	for a: Dictionary in anchors:
+		var ap := Vector2(cc_c.x + a["pos"].x, cc_c.z + a["pos"].z)
+		for w: Dictionary in ways:
+			var hw: float = OsmChandni.WIDTHS.get(
+					String(w["cls"]), 3.0) / 2.0
+			var wpts: Array[Vector2] = w["pts"]
+			for i in range(wpts.size() - 1):
+				var s0: Vector2 = wpts[i]
+				var s1: Vector2 = wpts[i + 1]
+				var sd := s1 - s0
+				var l2 := sd.length_squared()
+				var st := 0.0
+				if l2 > 0.0001:
+					st = clampf((ap - s0).dot(sd) / l2, 0.0, 1.0)
+				var closest := s0 + sd * st
+				if ap.distance_to(closest) < hw + 0.1:
+					floating += 1
+					break
+	report.append("gali life: %d stalls, %d vendors, %d lanes, %d floating"
+			% [anchors.size(), spots.size(), gl_lanes.size(), floating])
+	if floating > 0:
+		_fail("%d gali stall seats sit mid-street" % floating)
 
 	# Rajpath: the axis is present (renamed Kartavya Path in OSM) and
 	# it is the longest road in the district — a broad central spine.
