@@ -115,7 +115,12 @@ func _ready() -> void:
 	var ways: Array = lay["ways"]
 	var floating := 0
 	for a: Dictionary in anchors:
-		var ap := Vector2(cc_c.x + a["pos"].x, cc_c.z + a["pos"].z)
+		# Slice-2 fix (issue #419): anchors are already world-space
+		# (centre + layout offset) — subtract the centre back out to
+		# compare against the layout-space way polylines. The
+		# double-add before made this gate vacuous: every seat read a
+		# kilometre off-street, so mid-street stalls passed unseen.
+		var ap := Vector2(a["pos"].x - cc_c.x, a["pos"].z - cc_c.z)
 		for w: Dictionary in ways:
 			var hw: float = OsmChandni.WIDTHS.get(
 					String(w["cls"]), 3.0) / 2.0
@@ -136,6 +141,12 @@ func _ready() -> void:
 			% [anchors.size(), spots.size(), gl_lanes.size(), floating])
 	if floating > 0:
 		_fail("%d gali stall seats sit mid-street" % floating)
+	# Gali life B (issue #419) slice 2: rickshaw lanes on the wide
+	# bazaar streets — the bazaar crawl needs kerbside run-up room.
+	var rick_lanes: Array = OsmChandni.traffic_lanes(cc_c)
+	report.append("gali rickshaw lanes=%d" % rick_lanes.size())
+	if rick_lanes.size() < 4:
+		_fail("gali rickshaw lanes too thin (%d)" % rick_lanes.size())
 
 	# Rajpath: the axis is present (renamed Kartavya Path in OSM) and
 	# it is the longest road in the district — a broad central spine.

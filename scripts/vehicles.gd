@@ -472,6 +472,91 @@ static func build_tanker_body(b: MeshTools, paint: Color) -> void:
 	_panel(b, Vector3(0.3, 0.15, 0.07), Vector3(0.9, 1.1, 3.35), TAIL, 0.0, MeshTools.FINISH_GLOSS)
 
 
+## Gali life B (issue #419) slice 2: the pedal cycle rickshaw, the
+## old-city gali workhorse — one big spoked front wheel under the
+## handlebar, two rear wheels under the raised passenger tub, a
+## striped folding canopy on hoops, the driver on a frame saddle.
+## Gali-speed traffic only; shares the street fleet's vocabulary.
+static func build_cycle_rickshaw_body(b: MeshTools) -> void:
+	# frame rails: steering head back to the passenger tub
+	_panel(b, Vector3(0.08, 0.08, 2.1), Vector3(-0.15, 0.55, 0.1), FRAME)
+	_panel(b, Vector3(0.08, 0.08, 2.1), Vector3(0.15, 0.55, 0.1), FRAME)
+	# passenger tub: raised deck, low green sides, bench + backrest
+	_panel(b, Vector3(0.95, 0.08, 1.5), Vector3(0, 0.62, 0.55), FRAME)
+	_panel(b, Vector3(0.06, 0.4, 1.45), Vector3(-0.47, 0.86, 0.5), RICK_GREEN, 0.0, MeshTools.FINISH_SATIN)
+	_panel(b, Vector3(0.06, 0.4, 1.45), Vector3(0.47, 0.86, 0.5), RICK_GREEN, 0.0, MeshTools.FINISH_SATIN)
+	_panel(b, Vector3(0.88, 0.4, 0.06), Vector3(0, 0.86, 1.2), RICK_GREEN, 0.0, MeshTools.FINISH_SATIN)
+	_panel(b, Vector3(0.8, 0.14, 0.45), Vector3(0, 0.74, 0.62), SEAT)
+	_panel(b, Vector3(0.8, 0.4, 0.09), Vector3(0, 1.0, 1.12), SEAT)
+	# folding canopy on three hoops: yellow field, red centre stripe,
+	# drip edge at the front
+	for zc in [-0.05, 0.5, 1.05]:
+		_cyl_x(b, 0.028, 1.0, Vector3(0, 1.52, zc), FRAME)
+	_panel(b, Vector3(1.02, 0.05, 1.3), Vector3(0, 1.55, 0.5), RICK_YELLOW, 0.0, MeshTools.FINISH_SATIN)
+	_panel(b, Vector3(0.34, 0.05, 1.3), Vector3(0, 1.58, 0.5), Color(0.85, 0.25, 0.15), 0.0, MeshTools.FINISH_SATIN)
+	_panel(b, Vector3(1.02, 0.32, 0.05), Vector3(0, 1.38, -0.18), RICK_YELLOW, 0.35, MeshTools.FINISH_SATIN)
+	# steering: column, handlebar, grips
+	var col := _cyl_mesh(0.035, 0.7, 8)
+	b.add_mesh(col, Transform3D(Basis(Vector3(1, 0, 0), -0.4),
+			Vector3(0, 0.9, -0.85)), FRAME)
+	_cyl_x(b, 0.035, 0.85, Vector3(0, 1.15, -1.0), TRIM)
+	_cyl_x(b, 0.05, 0.18, Vector3(-0.38, 1.15, -1.0), FRAME)
+	_cyl_x(b, 0.05, 0.18, Vector3(0.38, 1.15, -1.0), FRAME)
+	# driver: pedalling on the frame saddle
+	_panel(b, Vector3(0.3, 0.06, 0.36), Vector3(0, 0.86, -0.45), SEAT)
+	_panel(b, Vector3(0.36, 0.46, 0.2), Vector3(0, 1.0, -0.42), SHIRT_A)
+	_panel(b, Vector3(0.18, 0.18, 0.18), Vector3(0, 1.32, -0.42), SKIN_B)
+	_panel(b, Vector3(0.22, 0.07, 0.22), Vector3(0, 1.44, -0.42), CAP)
+	_panel(b, Vector3(0.08, 0.08, 0.38), Vector3(-0.2, 1.12, -0.72), SHIRT_A, 1.0)
+	_panel(b, Vector3(0.08, 0.08, 0.38), Vector3(0.2, 1.12, -0.72), SHIRT_A, 1.0)
+	# one passenger on the bench
+	_panel(b, Vector3(0.34, 0.4, 0.2), Vector3(0, 1.14, 0.85), Color(0.75, 0.45, 0.2))
+	_panel(b, Vector3(0.17, 0.17, 0.17), Vector3(0, 1.44, 0.85), SKIN_B)
+	# wheels: one big spoked front, two smaller rears
+	add_merged_wheel(b, {"r": 0.36, "w": 0.05, "pos": Vector3(0, 0.36, -1.02)})
+	add_merged_wheel(b, {"r": 0.3, "w": 0.06, "pos": Vector3(-0.5, 0.3, 0.95)})
+	add_merged_wheel(b, {"r": 0.3, "w": 0.06, "pos": Vector3(0.5, 0.3, 0.95)})
+
+
+## Gali life B (issue #419) slice 2: the battery e-rickshaw, the
+## modern gali fleet — boxy four-wheel mini cabin, open sides,
+## yellow cowl and roof over the green body, a bench across the
+## back, driver forward of the bulkhead. Gali-speed traffic.
+static func build_erick_body(b: MeshTools) -> void:
+	_panel(b, Vector3(1.3, 0.1, 2.1), Vector3(0, 0.42, 0.05), FRAME)
+	_panel(b, Vector3(0.14, 0.07, 1.2), Vector3(-0.62, 0.3, 0.1), FRAME)
+	_panel(b, Vector3(0.14, 0.07, 1.2), Vector3(0.62, 0.3, 0.1), FRAME)
+	# body: low green side walls (open above), rear panel
+	_panel(b, Vector3(0.06, 0.52, 1.85), Vector3(-0.66, 0.72, 0.15), RICK_GREEN, 0.0, MeshTools.FINISH_SATIN)
+	_panel(b, Vector3(0.06, 0.52, 1.85), Vector3(0.66, 0.72, 0.15), RICK_GREEN, 0.0, MeshTools.FINISH_SATIN)
+	_panel(b, Vector3(1.26, 0.52, 0.06), Vector3(0, 0.72, 1.06), RICK_GREEN, 0.0, MeshTools.FINISH_SATIN)
+	# yellow cowl + windshield, roof on four posts
+	_panel(b, Vector3(1.24, 0.5, 0.1), Vector3(0, 0.75, -0.98), RICK_YELLOW, 0.0, MeshTools.FINISH_GLOSS)
+	_panel(b, Vector3(1.18, 0.42, 0.05), Vector3(0, 1.22, -0.99), GLASS, 0.14, MeshTools.FINISH_GLOSS)
+	for p4 in [Vector3(-0.6, 1.2, -0.92), Vector3(0.6, 1.2, -0.92),
+			Vector3(-0.6, 1.2, 1.0), Vector3(0.6, 1.2, 1.0)]:
+		_panel(b, Vector3(0.055, 0.55, 0.055), p4, RICK_YELLOW)
+	_panel(b, Vector3(1.36, 0.07, 2.2), Vector3(0, 1.5, 0.05), RICK_YELLOW, 0.0, MeshTools.FINISH_GLOSS)
+	# seats: driver saddle forward, passenger bench across the back
+	_panel(b, Vector3(0.5, 0.09, 0.4), Vector3(0, 0.66, -0.55), SEAT)
+	_panel(b, Vector3(1.06, 0.13, 0.46), Vector3(0, 0.72, 0.32), SEAT)
+	_panel(b, Vector3(1.06, 0.42, 0.09), Vector3(0, 0.97, 1.0), SEAT)
+	# driver + two passengers
+	_panel(b, Vector3(0.4, 0.44, 0.2), Vector3(0, 0.94, -0.55), SHIRT_A)
+	_panel(b, Vector3(0.18, 0.18, 0.18), Vector3(0, 1.24, -0.55), SKIN_B)
+	_panel(b, Vector3(0.22, 0.07, 0.22), Vector3(0, 1.36, -0.55), CAP)
+	for px2 in [-0.28, 0.28]:
+		_panel(b, Vector3(0.32, 0.4, 0.2),
+				Vector3(px2, 1.06, 0.42),
+				Color(0.8, 0.6, 0.3) if px2 > 0.0 else Color(0.55, 0.3, 0.5))
+		_panel(b, Vector3(0.16, 0.16, 0.16), Vector3(px2, 1.34, 0.42), SKIN_B)
+	# wheels: four small, at the corners
+	for w4 in [Vector3(-0.6, 0.21, -0.8), Vector3(0.6, 0.21, -0.8),
+			Vector3(-0.6, 0.21, 0.85), Vector3(0.6, 0.21, 0.85)]:
+		add_merged_wheel(b, {"r": 0.21, "w": 0.08, "pos": w4})
+	_cyl_z(b, 0.1, 0.08, Vector3(0, 0.9, -1.06), LAMP, MeshTools.FINISH_GLOSS)
+
+
 ## ---------------------------------------------------------------- drivers + decor
 
 ## Ambient driver figure for one vehicle kind (issue #125): low-poly
