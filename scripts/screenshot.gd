@@ -455,6 +455,47 @@ func _ready() -> void:
 				% [str(jd.get("active", false)), jd.get("name", ""),
 				int(jd.get("gaprun", 0)), int(jd.get("on_jam_road", 0)),
 				int(jd.get("target", 0)), int(jd.get("fleet", 0))])
+	# Crowd diagnostics (issue #427): the bazaar-core repro capture showed
+	# zero pedestrians while every data-side gate counted them — print the
+	# pedestrian manager's own read-backs plus where the visible walkers
+	# actually stand, so a capture can never again disagree with the gates
+	# silently. Nearest-to-player distance exposes a squad that spawned
+	# "successfully" 90 m away; the y-band exposes under-ground or
+	# floating spawns.
+	var peds: Node = main.get("_peds")
+	if peds != null and peds.has_method("life_debug"):
+		var ld: Dictionary = peds.life_debug()
+		print("crowd: base=%d/%d zone=%d/%d scale=%.2f night=%.2f rush=%.2f" % [
+				int(ld.get("base_visible", -1)), int(ld.get("base_target", -1)),
+				int(ld.get("zone_visible", -1)), int(ld.get("zone_target", -1)),
+				float(ld.get("crowd_scale", 1.0)), float(ld.get("night", 0.0)),
+				float(ld.get("rush", 0.0))])
+	if peds != null and peds.has_method("walker_list"):
+		var vis := 0
+		var nearest := INF
+		var min_y := INF
+		var max_y := -INF
+		var pl2: Node3D = main.get("player")
+		for w: Dictionary in peds.walker_list():
+			if not bool(w.get("visible", false)):
+				continue
+			vis += 1
+			var wp: Vector3 = w.get("pos", Vector3.INF)
+			if not wp.is_finite():
+				continue
+			min_y = minf(min_y, wp.y)
+			max_y = maxf(max_y, wp.y)
+			if pl2 != null:
+				nearest = minf(nearest, Vector2(wp.x - pl2.position.x,
+						wp.z - pl2.position.z).length())
+		var near_s := "n/a"
+		if is_finite(nearest):
+			near_s = "%.1f m" % nearest
+		var band_s := "n/a"
+		if is_finite(min_y):
+			band_s = "%.2f..%.2f" % [min_y, max_y]
+		print("walkers: visible=%d total=%d nearest_to_player=%s y_band=%s" % [
+				vis, peds.walker_list().size(), near_s, band_s])
 	get_tree().quit()
 
 
