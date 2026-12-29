@@ -171,7 +171,10 @@ v1.0 (Chandni Chowk, monsoon, radio). Full plan: [PLAN.md](PLAN.md)
 ## Map data attribution
 
 Street geometry for the flagship districts (Connaught Place's circles,
-Chandni Chowk's galis, the Rajpath axis) is derived from
+Chandni Chowk's galis, the Rajpath axis) and the bazaar-core building
+footprints (the CP ring blocks, the Purani Dilli market core, the
+Kartavya Path fronts) are derived from
 © OpenStreetMap contributors, available under the
 [ODbL 1.0 license](https://opendatacommons.org/licenses/odbl/). The
-offline extract lives at `data/osm_streets.json`.
+offline extracts live at `data/osm_streets.json` and
+`data/osm_buildings.json`.

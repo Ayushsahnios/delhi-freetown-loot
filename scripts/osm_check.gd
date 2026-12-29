@@ -7,6 +7,7 @@ extends Node
 const OsmStreets = preload("res://scripts/osm_streets.gd")
 const OsmCity = preload("res://scripts/osm_city.gd")
 const OsmChandni = preload("res://scripts/osm_chandni.gd")
+const OsmBuildings = preload("res://scripts/osm_buildings.gd")
 
 var report: Array[String] = []
 var fails := 0
@@ -170,6 +171,93 @@ func _ready() -> void:
 				% [axis_len, longest])
 		if axis_len < 700.0:
 			_fail("the Kartavya Path axis is too short to be the spine")
+
+	# Building footprints (issue #420, slice 1): the committed
+	# bazaar-core extract loads on the same local-metre frame as the
+	# streets — real closed rings, levels tags where OSM carries
+	# them, sane areas, and footprints seated off the gali
+	# centerlines (a frame break would park hundreds mid-street).
+	var blds: Array = OsmBuildings.load_districts(1.0)
+	report.append("building districts=%d" % blds.size())
+	if blds.size() != 3:
+		_fail("expected 3 building districts in the extract")
+	else:
+		var bcounts := {"connaught_place": 0, "chandni_chowk": 0, "rajpath": 0}
+		var levels_total := 0
+		var levels_cp := 0
+		var cc_on_street := 0
+		var cc_blds: Array = []
+		for i in range(blds.size()):
+			var bd = blds[i]
+			var sd_d = districts[i]
+			if bd.buildings.is_empty():
+				_fail("district %s has no building footprints" % bd.name)
+			# Frame consistency: the building extract must share the
+			# street extract's origin, or slice-2 seating lands in a
+			# different Delhi than the galis.
+			if absf(bd.origin_lat - sd_d.origin_lat) > 0.00005 \
+					or absf(bd.origin_lon - sd_d.origin_lon) > 0.00005:
+				_fail("building district %s frame does not match the street extract origin" % bd.name)
+			bcounts[bd.name] = bd.buildings.size()
+			for b in bd.buildings:
+				var pts_b: Array[Vector2] = b.pts
+				if pts_b.size() < 4 \
+						or pts_b[0] != pts_b[pts_b.size() - 1]:
+					_fail("a building in %s is not a closed ring" % bd.name)
+				if b.area < 8.0 or b.area > 70000.0:
+					_fail("a building in %s has a bad footprint area (%.0f)" % [bd.name, b.area])
+				if b.levels < 0 or b.levels > 15:
+					_fail("a building in %s has bad levels %d" % [bd.name, b.levels])
+				if String(b.cls) == "":
+					_fail("a building in %s has no class" % bd.name)
+				if b.levels > 0:
+					levels_total += 1
+					if bd.name == "connaught_place":
+						levels_cp += 1
+			if bd.name == "chandni_chowk":
+				cc_blds = bd.buildings
+		# Seating guard: a CC footprint centroid within 1 m of a gali
+		# centerline means the frame slipped — the old city abuts its
+		# lanes, it does not sit on them (measured: 6 of 249).
+		var cc_roads: Array = districts[1].roads
+		for b in cc_blds:
+			var c := OsmBuildings.centroid(b.pts)
+			var dmin := 999999.0
+			for r in cc_roads:
+				var wpts: Array[Vector2] = r["pts"]
+				for j in range(wpts.size() - 1):
+					var s0: Vector2 = wpts[j]
+					var s1: Vector2 = wpts[j + 1]
+					var sdv := s1 - s0
+					var l2 := sdv.length_squared()
+					var st := 0.0
+					if l2 > 0.0001:
+						st = clampf((c - s0).dot(sdv) / l2, 0.0, 1.0)
+					dmin = minf(dmin, c.distance_to(s0 + sdv * st))
+			if dmin < 1.0:
+					cc_on_street += 1
+		report.append("buildings: CP=%d CC=%d RP=%d levels=%d (CP %d) CC-on-gali=%d"
+				% [bcounts["connaught_place"], bcounts["chandni_chowk"],
+				bcounts["rajpath"], levels_total, levels_cp, cc_on_street])
+		if bcounts["connaught_place"] < 60:
+			_fail("CP ring-block footprints too thin")
+		if bcounts["chandni_chowk"] < 150:
+			_fail("Chandni market-core footprints too thin")
+		if bcounts["rajpath"] < 300:
+			_fail("Rajpath vista footprints too thin")
+		if levels_total < 70 or levels_cp < 30:
+			_fail("OSM building:levels tags did not carry into the extract")
+		if cc_on_street > 10:
+			_fail("%d CC footprints sit mid-gali — frame break" % cc_on_street)
+		# Attribution: the extract carries the ODbL line itself.
+		var bf := FileAccess.open("res://data/osm_buildings.json", FileAccess.READ)
+		if bf == null:
+			_fail("building extract file missing")
+		else:
+			var bparsed = JSON.parse_string(bf.get_as_text())
+			if typeof(bparsed) != TYPE_DICTIONARY \
+					or String(bparsed.get("source", "")).find("OpenStreetMap contributors") < 0:
+				_fail("building extract attribution line missing")
 
 	# Scale sanity: 0.5 shrinks the world CP outer to ~95 m radius.
 	var cp_half: float = OsmStreets.load_districts(0.5)[0].extent.length()
