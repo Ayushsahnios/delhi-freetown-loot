@@ -6,14 +6,18 @@ extends RefCounted
 ## CORE CHAIN bone names match the candidates exactly — so the clips
 ## transfer bone-by-bone with a rest-frame conversion per key:
 ##
-##     pose_t = inverse(global_rest_t) * global_rest_s * pose_s
+##     pose_t = local_rest_t * inverse(local_rest_s) * pose_s
 ##
-## which re-expresses every keyed absolute bone orientation in the
-## target rig's local frame (verified empirically: the two rigs bind
-## with mixed axis conventions, so raw track copies mangle limbs).
+## which carries the source's keyed swing AWAY FROM ITS OWN LOCAL REST
+## on top of the target's local rest (issue #427: the previous
+## global-rest conversion baked the source's rest frame straight into
+## the target's local pose — the v2 Root keyed 90 degrees off its
+## rest and the limbs far past theirs, pitching candidate bodies onto
+## the ground the moment a retargeted clip played).
 ## Translational keys survive only on the root chain (Body->Root and
-## Hips), scaled by the rigs' height-span ratio; foot/shoulder/IK
-## position tracks are dropped (rotations carry the gait).
+## Hips), scaled by the rigs' height-span ratio and taken as deltas
+## off each rig's LOCAL rest offset; foot/shoulder/IK position tracks
+## are dropped (rotations carry the gait).
 ##
 ## The remapped clips land in a fresh AnimationPlayer on the candidate
 ## instance named plain "idle"/"walk"/"run", which characters.gd's
@@ -58,6 +62,7 @@ const CLIPS := {
 
 static var _source_clips: Dictionary = {}
 static var _source_rest: Dictionary = {}
+static var _source_local: Dictionary = {}
 static var _source_span := -1.0
 
 
@@ -111,6 +116,7 @@ static func _load_source() -> void:
 	for i in skel.get_bone_count():
 		var g: Transform3D = skel.get_bone_global_rest(i)
 		_source_rest[skel.get_bone_name(i)] = g
+		_source_local[skel.get_bone_name(i)] = skel.get_bone_rest(i)
 		lo = minf(lo, g.origin.y)
 		hi = maxf(hi, g.origin.y)
 	_source_span = hi - lo
@@ -138,11 +144,15 @@ static func _remap(src: Animation, skel: Skeleton3D, model: Node3D) -> Animation
 	for src_bone in BONE_MAP:
 		var dst_bone: String = BONE_MAP[src_bone]
 		var di := skel.find_bone(dst_bone)
-		if di < 0 or not _source_rest.has(src_bone):
+		if di < 0 or not _source_local.has(src_bone):
 			continue
-		var gr_s: Basis = (_source_rest[src_bone] as Transform3D).basis
-		var gr_t: Basis = skel.get_bone_global_rest(di).basis
-		conv[src_bone] = (gr_t.inverse() * gr_s).get_rotation_quaternion()
+		# Issue 427: convert LOCAL rests, not global. The keyed q is the
+		# source bone's pose RELATIVE TO ITS PARENT, so the matching
+		# frame pair is the local rests; composing global rests baked the
+		# source's rest orientation into the target's local keys.
+		var lr_s: Basis = (_source_local[src_bone] as Transform3D).basis
+		var lr_t: Basis = skel.get_bone_rest(di).basis
+		conv[src_bone] = (lr_t * lr_s.inverse()).get_rotation_quaternion()
 		trest[src_bone] = skel.get_bone_rest(di)
 
 	var skel_path := String(model.get_path_to(skel))
@@ -165,7 +175,11 @@ static func _remap(src: Animation, skel: Skeleton3D, model: Node3D) -> Animation
 		elif kind == 1 and POSITION_BONES.has(src_bone):  ## root bob
 			var nt := out.add_track(1)
 			out.track_set_path(nt, dst_path)
-			var rest_s: Vector3 = (_source_rest[src_bone] as Transform3D).origin
+			# Issue 427: the keyed p is a LOCAL position, so the bob delta
+			# must come off the source's LOCAL rest origin — the global
+			# rest origin mixed frames and shoved the pelvis down by the
+			# whole parent-chain offset (span-scaled).
+			var rest_s: Vector3 = (_source_local[src_bone] as Transform3D).origin
 			var rest_t: Vector3 = (trest[src_bone] as Transform3D).origin
 			for k in src.track_get_key_count(t):
 				var p: Vector3 = src.track_get_key_value(t, k)
