@@ -64,11 +64,15 @@ const GUN_PANIC_RADIUS := 16.0
 const GUN_KNOCK_RADIUS := 2.6
 const REJOIN_SPEED := 5.5
 const REJOIN_LIMIT := 4.0
-const ZONE_EXTRA := 40
+const ZONE_EXTRA := 64
 const ZONE_WAKE := 130.0
-const ZONE_RECYCLE := 150.0
+const ZONE_RECYCLE := 75.0   ## #419 closeout: crowd streams with the shopper — walkers past
+## this far from the player re-seed near them (75 m stays beyond most gali
+## sightlines, so the pop-out is occluded; 150 left whole squads stranded
+## at spawn-side zones while the bazaar core read empty)
 const ZONE_SPAWN_MIN := 26.0
 const ZONE_BIAS := 42.0
+const LANE_NEAR := 30.0      ## gali lanes this close to the player carry the crowd (#419)
 const PED_HEIGHT := 1.68
 const WALK_CLIP_SPEED := 3.8
 # Street behaviors (issue #207).
@@ -812,12 +816,74 @@ func _snap_to_sidewalk(v: Dictionary) -> void:
 		_pair_snap(_peds[v.pair], v)
 
 
+static func _proj_arc(lane: Dictionary, p: Vector2) -> Dictionary:
+	## Nearest point on a lane polyline to the flat position p:
+	## {"t": arc length, "d": flat distance}. Seats gali walkers near
+	## the player (issue #419 closeout).
+	var pts: Array = lane["pts"]
+	var cum: Array = lane["cum"]
+	var best := {"t": 0.0, "d": INF}
+	for i in range(pts.size() - 1):
+		var a: Vector3 = pts[i]
+		var b: Vector3 = pts[i + 1]
+		var abx := b.x - a.x
+		var abz := b.z - a.z
+		var l2 := abx * abx + abz * abz
+		if l2 < 0.0001:
+			continue
+		var f: float = clampf(((p.x - a.x) * abx
+				+ (p.y - a.z) * abz) / l2, 0.0, 1.0)
+		var dx := a.x + abx * f - p.x
+		var dz := a.z + abz * f - p.y
+		var d := sqrt(dx * dx + dz * dz)
+		if d < float(best["d"]):
+			best = {"t": float(cum[i]) + f * sqrt(l2), "d": d}
+	return best
+
+
 func _place_on_lane(v: Dictionary) -> void:
-	## Gali life A (issue #418): seat a crowd shopper on a random gali
-	## walker lane — arc-length spawn anywhere along it.
-	var li := _rng.randi_range(0, gali_lanes.size() - 1)
+	## Gali life A (issue #418): seat a crowd shopper on a gali walker
+	## lane. Issue #419 closeout — bazaar density peaks where the
+	## shopper is: pick from the lanes within LANE_NEAR of the player
+	## and scatter the arc spawn within ZONE_BIAS of the player's
+	## projection, so a morning-rush gali reads packed around them
+	## (the Commons-reference proportions) instead of one walker per
+	## block smeared across the whole district window. No player
+	## registered (the headless life gates) keeps the uniform roll.
+	var li := 0
+	var t := 0.0
+	if _player != null:
+		var pp := Vector2(_player.global_position.x,
+				_player.global_position.z)
+		var near: Array = []
+		for l in gali_lanes.size():
+			var proj: Dictionary = _proj_arc(gali_lanes[l], pp)
+			if float(proj["d"]) <= LANE_NEAR:
+				near.append({"li": l, "t": float(proj["t"])})
+		if near.is_empty():
+			## Outside the lane network: seed on the nearest lane, so
+			## the squad still streams toward the player's street.
+			var best: Dictionary = _proj_arc(gali_lanes[0], pp)
+			li = 0
+			t = float(best["t"])
+			for l in range(1, gali_lanes.size()):
+				var pr: Dictionary = _proj_arc(gali_lanes[l], pp)
+				if float(pr["d"]) < float(best["d"]):
+					best = pr
+					li = l
+					t = float(pr["t"])
+		else:
+			var pick: Dictionary = near[_rng.randi_range(0,
+					near.size() - 1)]
+			li = int(pick["li"])
+			t = float(pick["t"])
+		t = clampf(t + _rng.randf_range(-1.0, 1.0) * ZONE_BIAS, 0.0,
+				float(gali_lanes[li]["len"]))
+	else:
+		li = _rng.randi_range(0, gali_lanes.size() - 1)
+		t = _rng.randf() * float(gali_lanes[li]["len"])
 	v.lane = li
-	v.t = _rng.randf() * float(gali_lanes[li]["len"])
+	v.t = t
 	v.dir = 1 if _rng.randf() < 0.5 else -1
 	v.speed = _roll_speed(v)
 	v.panic = 0.0
