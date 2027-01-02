@@ -75,6 +75,13 @@ const SHANKH_DB := -18.0           # one conch swell as the window opens
 const AZAN_DB := -16.0             # one short evening call, under dialogue
 const SACRED_UNIT_M := 10.0        # inverse-distance reach, sacred voices
 const SACRED_MAX_M := 110.0        # gone well before the next district
+# Gali crawl voice (issue #445): the cycle rickshaw's ting-ting — the
+# bazaar fleet's only bell, ringing when a cycle weaves near the shopper.
+const CYCLE_BELL_MAX_DB := -14.0   # a clear ting over the murmur bed
+const CYCLE_BELL_MIN_DB := -24.0   # fading at the ring radius edge
+const CYCLE_BELL_NEAR_M := 16.0    # cycles inside this ring the bell
+const CYCLE_BELL_MIN_GAP := 4.5    # one ting-ting, then the lane settles
+const CYCLE_BELL_MAX_GAP := 13.0
 
 # Engine voice pack (issue #213): every drivable kind gets its own hum.
 const ENGINE_IDLE_DB := -17.0   # idling at a standstill, under every horn
@@ -161,6 +168,10 @@ var _cricket_f := 0.0   # chirp bed gate: in after dusk, out before dawn
 var _late_f := 0.0      # deep-night gate: barks + the extra bed thinning
 var _temple_player: AudioStreamPlayer3D  # mandir lane anchor (issue #267)
 var _mosque_player: AudioStreamPlayer3D  # mosque block anchor (issue #267)
+var _gali: Node = null                     # bazaar crawl fleet (issue #445)
+var _cycle_bells: Array[AudioStreamPlayer3D] = []
+var _cycle_bell_wav: AudioStreamWAV
+var _cycbell_cd := 3.0
 var _bell_wav: AudioStreamWAV
 var _shankh_wav: AudioStreamWAV
 var _azan_wav: AudioStreamWAV
@@ -315,6 +326,19 @@ func setup() -> void:
 		sacred.max_distance = SACRED_MAX_M
 		sacred.bus = "Ambient"
 		spatial_root.add_child(sacred)
+	# Gali crawl voice (issue #445): two small 3D bell players — the
+	# cycle rickshaw's ting-ting rings from its live lane position, on
+	# the Ambient bus so the slider and the muffle hear it too.
+	_cycle_bell_wav = _make_cycle_bell()
+	for i in 2:
+		var bp := AudioStreamPlayer3D.new()
+		bp.stream = _cycle_bell_wav
+		bp.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+		bp.unit_size = 5.0
+		bp.max_distance = 60.0
+		bp.bus = "Ambient"
+		spatial_root.add_child(bp)
+		_cycle_bells.append(bp)
 	# Street honks belong on the street bus so the settings slider and
 	# the interior muffle (issue #227) hear them too.
 	for sp in _spatial_horns:
@@ -329,6 +353,10 @@ func setup() -> void:
 			+ _step_players:
 		p.bus = "Ambient"
 	_prepare_muffle()
+	# Street-audio read-back (issue #445): every boot log states the
+	# gali voice layer, so the sound element is counted in a read-back
+	# per the reference board's gate 4.
+	print("[street-audio] cycle_bell=%d ring_r=%.0fm gap=%.1f-%.0fs" % [_cycle_bells.size(), CYCLE_BELL_NEAR_M, CYCLE_BELL_MIN_GAP, CYCLE_BELL_MAX_GAP])
 
 
 func horn(kind := "auto") -> void:
@@ -770,6 +798,12 @@ func register_world(food: Node, traffic: Node) -> void:
 	_refresh_stalls()
 
 
+func register_gali(gali: Node) -> void:
+	## Main hands over the gali bazaar crawl once (issue #445) so the
+	## cycle-bell bed can ring from the fleet's live lane positions.
+	_gali = gali
+
+
 func set_player(p: Node3D) -> void:
 	_player = p
 
@@ -857,6 +891,19 @@ func _update_context() -> void:
 				_reactive_cd = _rng.randf_range(0.8, 2.0) if jamming \
 						else _rng.randf_range(3.0, 7.0)
 				_horn_at(near[_rng.randi_range(0, near.size() - 1)])
+	if _gali != null and _gali.has_method("near_bells"):
+		# Cycle bells (issue #445): a rickshaw inside the ring rings its
+		# ting-ting on a street-real cadence — slower as the bazaar
+		# hushes after dusk.
+		_cycbell_cd -= 0.2
+		if _cycbell_cd <= 0.0:
+			var bells: Array = _gali.near_bells(pos, CYCLE_BELL_NEAR_M, 2)
+			if bells.is_empty():
+				_cycbell_cd = 1.0
+			else:
+				_cycbell_cd = _rng.randf_range(CYCLE_BELL_MIN_GAP,
+						CYCLE_BELL_MAX_GAP) * (1.0 + _night_f * 0.8)
+				_cycle_bell_at(bells[_rng.randi_range(0, bells.size() - 1)])
 	var d_bazaar := pos.distance_to(_bazaar_center)
 	var attn := 1.0 - clampf((d_bazaar - MURMUR_FULL_M)
 			/ (MURMUR_ZERO_M - MURMUR_FULL_M), 0.0, 1.0)
@@ -924,6 +971,20 @@ func _horn_at(hit: Dictionary) -> void:
 		p.play()
 		return
 
+func _cycle_bell_at(hit: Dictionary) -> void:
+	## A cycle rickshaw rings its bell from its lane position (issue
+	## #445): double ting, distance-scaled, always under the horn wall.
+	for p in _cycle_bells:
+		if p.playing:
+			continue
+		p.global_position = hit["pos"] + Vector3(0.0, 0.8, 0.0)
+		var d := _player.global_position.distance_to(hit["pos"])
+		p.volume_db = lerpf(CYCLE_BELL_MAX_DB, CYCLE_BELL_MIN_DB,
+				clampf(d / CYCLE_BELL_NEAR_M, 0.0, 1.0)) - _duck * DIALOGUE_DUCK_DB
+		p.pitch_scale = _rng.randf_range(0.92, 1.08)
+		p.play()
+		return
+
 func _tick_footsteps(delta: float) -> void:
 	## The player's own feet (issue #187): stride cadence follows ground
 	## speed, one voice per surface — paved lane, dirt verge, monsoon
@@ -976,6 +1037,7 @@ func loudness_profile() -> Array:
 		_measure("board_clack", _clack_player.stream, -11.0),
 		_measure("vendor_call", _call_player.stream, CALL_MAX_DB),
 		_measure("spatial_horn", _spatial_horns[0].stream, SPATIAL_HORN_MAX_DB),
+		_measure("cycle_bell", _cycle_bell_wav, CYCLE_BELL_MAX_DB),
 		_measure("footstep_pave", _step_voices["pave"], FOOTSTEP_RUN_DB),
 		_measure("footstep_dirt", _step_voices["dirt"], FOOTSTEP_RUN_DB),
 		_measure("footstep_wet", _step_voices["wet"], FOOTSTEP_RUN_DB),
@@ -1063,6 +1125,37 @@ func _make_door_chime() -> AudioStreamWAV:
 		var env: float = minf(note_t / 0.006, 1.0) * pow(maxf(1.0 - note_t / 0.26, 0.0), 2.0)
 		var wave := sin(phase) * 0.75 + sin(phase * 2.0) * 0.18 + sin(phase * 3.0) * 0.07
 		var sample := int(clampf(wave * env * 0.42, -1.0, 1.0) * 32767.0)
+		bytes.encode_s16(i * 2, sample)
+	return _wav(bytes, false)
+
+func _make_cycle_bell() -> AudioStreamWAV:
+	## Cycle-rickshaw bell (issue #445): the classic double ting-ting —
+	## two bright metallic strikes ~160 ms apart, the second a touch
+	## softer, done in half a second. Partials around 2 kHz cut the
+	## murmur bed without ever crowding a horn.
+	var frames := int(MIX_RATE * 0.55)
+	var bytes := PackedByteArray()
+	bytes.resize(frames * 2)
+	var partials := [[1.0, 0.55], [2.41, 0.30], [3.17, 0.14]]
+	var f0 := 1965.0
+	var phases := []
+	phases.resize(partials.size())
+	for i in phases.size():
+		phases[i] = _rng.randf() * TAU
+	for i in frames:
+		var t := float(i) / MIX_RATE
+		var s := 0.0
+		for p in partials.size():
+			phases[p] += TAU * f0 * float(partials[p][0]) / MIX_RATE
+			s += sin(phases[p]) * float(partials[p][1])
+		var env := 0.0
+		for strike in 2:
+			var st := t - 0.16 * float(strike)
+			if st >= 0.0 and st < 0.26:
+				env += minf(st / 0.004, 1.0) \
+						* pow(maxf(1.0 - st / 0.22, 0.0), 2.0) \
+						* (1.0 if strike == 0 else 0.8)
+		var sample := int(clampf(s * env * 0.34, -1.0, 1.0) * 32767.0)
 		bytes.encode_s16(i * 2, sample)
 	return _wav(bytes, false)
 
