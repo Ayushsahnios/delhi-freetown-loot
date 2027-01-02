@@ -492,10 +492,31 @@ func _ready() -> void:
 		var max_y := -INF
 		var pl2: Node3D = main.get("player")
 		var cam := get_viewport().get_camera_3d()
+		# Sprint #430 slice 16 (dress gate): the outfit mix, measured —
+		# visible walkers counted by wardrobe branch (issue #134 roll:
+		# western / kurta / lungi / saree), so a drift back to a
+		# western-heavy crowd can never pass the gates silently.
+		var west := 0
+		var kurtas := 0
+		var lungis := 0
+		var sarees := 0
+		var other := 0
 		for w: Dictionary in peds.walker_list():
 			if not bool(w.get("visible", false)):
 				continue
 			vis += 1
+			var wid: Dictionary = w.get("id", {})
+			var of := int(wid.get("outfit", -1))
+			if of == 0:
+				west += 1
+			elif of == 1:
+				kurtas += 1
+			elif of == 2:
+				lungis += 1
+			elif of == 3:
+				sarees += 1
+			else:
+				other += 1
 			var wp: Vector3 = w.get("pos", Vector3.INF)
 			if not wp.is_finite():
 				continue
@@ -517,6 +538,11 @@ func _ready() -> void:
 			band_s = "%.2f..%.2f" % [min_y, max_y]
 		print("walkers: visible=%d total=%d nearest_to_player=%s y_band=%s on_frame=%d" % [
 				vis, peds.walker_list().size(), near_s, band_s, on_frame])
+		# Sprint #430 slice 16 (dress gate): the measured outfit mix
+		# printed beside the density numbers — the dress element's
+		# acceptance line in every gameplay capture.
+		print("dress: western=%d kurta=%d lungi=%d saree=%d other=%d (of %d visible)" % [
+				west, kurtas, lungis, sarees, other, vis])
 	get_tree().quit()
 
 
