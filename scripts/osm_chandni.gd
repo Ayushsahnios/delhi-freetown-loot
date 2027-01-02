@@ -1017,6 +1017,7 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 	var tandoors := 0
 	var chai_ct := 0
 	var food_skipped := 0
+	var food_fb := 0
 	var fruit_cols := [Color(0.92, 0.55, 0.10), Color(0.85, 0.75, 0.16),
 			Color(0.62, 0.55, 0.14)]
 	var cart_wood := Color(0.45, 0.32, 0.20)
@@ -1071,11 +1072,7 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 				var t37 := Vector3(tan7.y, 0.0, -tan7.x)
 				var yaw7 := atan2(-tan7.x, tan7.y)
 				var s7: float = 1.0 if (fi7 / 2) % 2 == 0 else -1.0
-				var n7 := Vector2(-tan7.y, tan7.x) * s7
 				var kind7 := fi7 % 9
-				var off7: float = hw7 + 1.35
-				var fp7 := Vector3(c2.x + at7.x + n7.x * off7,
-						0.0, c2.y + at7.y + n7.y * off7)
 				var ht7: float = 0.75
 				var hf7: float = 1.15
 				if kind7 == 3:
@@ -1084,17 +1081,58 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 				elif kind7 == 6:
 					ht7 = 0.5
 					hf7 = 0.7
-				var clear7 := _furn_clear(stall_boxes, pole_pts,
-						fp7, t37, f37, ht7, hf7)
-				if clear7:
-					for fb: Dictionary in furn:
-						var relf := Vector3(
-								fb["c"].x - fp7.x, 0.0,
-								fb["c"].z - fp7.z)
-						if absf(relf.dot(t37)) < fb["ht"] + ht7 \
+				# Chai-stand repair (issue #453, sprint #430 slice 12):
+				# the single fixed kerb offset starved the food layer in
+				# slice 10 (chai=0, skipped=10 — every kind-6 candidate
+				# died on a collider). Before a candidate is skipped it
+				# now walks a fallback ladder: step the kerb offset out,
+				# try the other kerb, nudge along the block. The legality
+				# checks are NEVER loosened — every attempt must clear the
+				# stall-box SAT, every wire pole and every placed furniture
+				# rect exactly as before, and the post-build sweep re-runs
+				# them all on whatever lands (food_bad must stay 0).
+				var tries7: Array = [
+					{"o": 1.35, "s": s7, "d": 0.0},
+					{"o": 1.85, "s": s7, "d": 0.0},
+					{"o": 1.35, "s": -s7, "d": 0.0},
+					{"o": 1.85, "s": -s7, "d": 0.0},
+					{"o": 1.35, "s": s7, "d": 2.2},
+					{"o": 1.35, "s": s7, "d": -2.2},
+					{"o": 1.35, "s": -s7, "d": 2.2},
+					{"o": 1.35, "s": -s7, "d": -2.2}]
+				if kind7 == 6:
+					# The chai stand is the smallest food box — it also
+					# gets the extended along-block nudges so at least a
+					# couple always find a legal kerb spot.
+					for d7 in [4.4, -4.4, 6.6, -6.6]:
+						tries7.append({"o": 1.6, "s": s7, "d": d7})
+				var fp7 := Vector3.ZERO
+				var clear7 := false
+				var att7 := 0
+				for tr7: Dictionary in tries7:
+					var n7 := Vector2(-tan7.y, tan7.x) * float(tr7["s"])
+					var off7: float = hw7 + float(tr7["o"])
+					var at7b: Vector2 = at7 + tan7 * float(tr7["d"])
+					var cand7 := Vector3(c2.x + at7b.x + n7.x * off7,
+							0.0, c2.y + at7b.y + n7.y * off7)
+					var ok7 := _furn_clear(stall_boxes, pole_pts,
+							cand7, t37, f37, ht7, hf7)
+					if ok7:
+						for fb: Dictionary in furn:
+							var relf := Vector3(
+								fb["c"].x - cand7.x, 0.0,
+								fb["c"].z - cand7.z)
+							if absf(relf.dot(t37)) < fb["ht"] + ht7 \
 								and absf(relf.dot(f37)) < fb["hf"] + hf7:
-							clear7 = false
+								ok7 = false
+								break
+						if ok7:
+							fp7 = cand7
+							clear7 = true
+							if att7 > 0:
+								food_fb += 1
 							break
+					att7 += 1
 				if not clear7:
 					food_skipped += 1
 				elif kind7 == 0 or kind7 == 4:
@@ -1285,8 +1323,8 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 				sweep_notes.append(
 						"food@%.1f,%.1f overlaps furniture" % [
 								cfs.x, cfs.z])
-	print("[osm-chandni] street food carts=%d tandoors=%d chai=%d skipped=%d sweep_bad=%d (issue #449)" % [
-			fcarts, tandoors, chai_ct, food_skipped, food_bad])
+	print("[osm-chandni] street food carts=%d tandoors=%d chai=%d skipped=%d fallback=%d sweep_bad=%d (issues #449, #453)" % [
+			fcarts, tandoors, chai_ct, food_skipped, food_fb, food_bad])
 	print("[osm-chandni] street furniture shelters=%d bins=%d jboxes=%d skipped=%d sweep_bad=%d (issue #447)" % [
 			shelters, bins, jboxes, furn_skipped, furn_bad])
 	print("[osm-chandni] clutter crates=%d sacks=%d skipped=%d sweep_bad=%d (placement sweep, issue #439)" % [
