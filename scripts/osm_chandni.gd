@@ -52,11 +52,41 @@ const RICK_LANE_OFF := {"tertiary": 3.4, "unclassified": 2.1}
 const POLE_STEP := 15.0
 const POLE_H := 5.4
 const WIRE_DIP := 0.28
+## Night & neon (issue #435, sprint #430 slice 3): the bazaar lights
+## with the dusk curve — warm counter spill + tube accents on every
+## stall front, lamp pools under every LAMP_EVERY-th wire-pole arm.
+## Emissive materials + real OmniLights, driven by main.gd
+## _update_day through set_night; counts print in the read-back.
+const NIGHT_SPILL := Color(1.0, 0.74, 0.40)
+const NIGHT_TUBES := [Color(0.98, 0.16, 0.14), Color(0.16, 0.90, 0.28),
+		Color(1.00, 0.68, 0.16), Color(0.20, 0.55, 1.00)]
+const NIGHT_SPILL_E := 1.6
+const NIGHT_TUBE_E := 2.3
+const LAMP_EVERY := 3
+const LAMP_POOL_E := 2.1
+const LAMP_RANGE := 15.0
+const LAMP_COL := Color(1.0, 0.74, 0.42)
 
 
 ## Selected + clipped + scaled street set in map coordinates: [{"name",
 ## "cls", "pts": Array[Vector2]}] — or {} when the extract is missing.
 static var _lay_cache := {}
+
+## Night dressing state (issue #435): one entry per emissive batch /
+## lamp pool, cleared and refilled by each build_chandni call.
+static var _night_mats: Array[StandardMaterial3D] = []
+static var _night_energies: Array[float] = []
+static var _night_lights: Array[OmniLight3D] = []
+
+
+static func set_night(glow: float) -> void:
+	## Dusk-curve driver: 0 at noon, 1 deep night — called per frame
+	## by main.gd _update_day, same curve as the windows and lamps.
+	for i in _night_mats.size():
+		_night_mats[i].emission_energy_multiplier = \
+				_night_energies[i] * glow
+	for l in _night_lights:
+		l.light_energy = LAMP_POOL_E * glow
 
 
 static func _layout() -> Dictionary:
@@ -336,6 +366,9 @@ static func traffic_lanes(center: Vector3) -> Array:
 static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> Node3D:
 	var root := Node3D.new()
 	root.name = "OsmChandniDistrict"
+	_night_mats.clear()
+	_night_energies.clear()
+	_night_lights.clear()
 	var lay := _layout()
 	if lay.is_empty():
 		return root
@@ -480,6 +513,20 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 	var spice_cols := [Color(0.90, 0.65, 0.10), Color(0.75, 0.20, 0.10),
 			Color(0.35, 0.55, 0.20)]
 	var wheel_col := Color(0.30, 0.18, 0.10)
+	# Night & neon (issue #435): emissive batches live outside the
+	# merged district mesh — spill/tube/head boxes get their own
+	# per-material meshes so they can glow after dark.
+	var night_spill := MeshTools.new()
+	var night_tubes: Array[MeshTools] = []
+	for i in NIGHT_TUBES.size():
+		night_tubes.append(MeshTools.new())
+	var night_strip := BoxMesh.new()
+	night_strip.size = Vector3(2.6, 0.18, 0.06)
+	var night_tube := BoxMesh.new()
+	night_tube.size = Vector3(1.9, 0.06, 0.06)
+	var lamp_head := BoxMesh.new()
+	lamp_head.size = Vector3(0.26, 0.10, 0.26)
+	var nightlit := 0
 	for a: Dictionary in anchors:
 		var pos: Vector3 = a["pos"]
 		var fwd: Vector2 = a["fwd"]
@@ -501,6 +548,18 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 					+ t3 * (1.3 if c2i == 0 else -1.3)
 			gm.add_bev_box(Vector3(0.16, 2.8, 0.16),
 					Vector3(pc.x, 1.4, pc.z), 0.05, pole_col, yaw)
+		# Night & neon (issue #435): warm spill along the street face
+		# of the counter + a tube accent under the awning edge — the
+		# stall reads as a lit shopfront after dark.
+		night_spill.add_mesh(night_strip, Transform3D(
+					Basis(Vector3.UP, yaw),
+				pos - f3 * (depth / 2.0 + 0.03)
+						+ Vector3(0.0, 1.35, 0.0)), Color.WHITE)
+		night_tubes[ai % NIGHT_TUBES.size()].add_mesh(night_tube,
+				Transform3D(Basis(Vector3.UP, yaw),
+				pos - f3 * (depth / 2.0 - 0.35)
+						+ Vector3(0.0, 2.38, 0.0)), Color.WHITE)
+		nightlit += 1
 		# Gali life B (issue #419) slice 1: per-stall typologies —
 		# sabzi produce stacks, fabric stalls with stacked cloth
 		# bolts and a front drape, spice stalls with sack mounds,
@@ -604,6 +663,7 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 				var t5 := (next_pole - acc5) / seg5
 				var at5 := p05 + (p15 - p05) * t5
 				var tops: Array = []
+				var lamp_here := (poles + 2) % (2 * LAMP_EVERY) == 0
 				for s5 in [1.0, -1.0]:
 					var nrm5: Vector2 = Vector2(-tan5.y, tan5.x) * s5
 					var n35 := Vector3(nrm5.x, 0.0, nrm5.y)
@@ -620,6 +680,24 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 										0.0)), wpole_col)
 					var top5 := base5 + Vector3(0.0, POLE_H / 2.0, 0.0)
 					tops.append(top5)
+					if s5 > 0.0 and lamp_here:
+						# Night & neon (issue #435): every LAMP_EVERY-th
+						# station carries a lamp pool — warm OmniLight
+						# under the arm tip, glowing head box in the
+						# spill batch.
+						var lpos := top5 + n35 * 0.42 \
+								+ Vector3(0.0, -0.45, 0.0)
+						var nl := OmniLight3D.new()
+						nl.position = lpos
+						nl.light_color = LAMP_COL
+						nl.omni_range = LAMP_RANGE
+						nl.light_energy = 0.0
+						root.add_child(nl)
+						_night_lights.append(nl)
+						night_spill.add_mesh(lamp_head,
+								Transform3D(Basis(),
+								lpos + Vector3(0.0, 0.17, 0.0)),
+							Color.WHITE)
 					var si5 := 0 if s5 > 0.0 else 1
 					if last[si5] != null:
 						var lp: Vector3 = last[si5]
@@ -641,8 +719,14 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 				next_pole += POLE_STEP
 			acc5 += seg5
 	root.add_child(gm.build_node())
-	print("[osm-chandni] district tris=%d stalls=%d poles=%d wires=%d boards=%d lanes=ok" % [gm.tris,
-			anchors.size(), poles, wires, boards])
+	# Night & neon (issue #435): attach the emissive batches and print
+	# the night counts with the district read-back line.
+	_night_attach(root, night_spill, NIGHT_SPILL, NIGHT_SPILL_E)
+	for i in NIGHT_TUBES.size():
+		_night_attach(root, night_tubes[i], NIGHT_TUBES[i], NIGHT_TUBE_E)
+	print("[osm-chandni] district tris=%d stalls=%d poles=%d wires=%d boards=%d nightlit=%d lamppools=%d lanes=ok" % [gm.tris,
+			anchors.size(), poles, wires, boards, nightlit,
+			_night_lights.size()])
 
 	var am := ArrayMesh.new()
 	_surface(am, gb, MeshTools.shared_material(EARTH))
@@ -652,6 +736,30 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 	roads_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(roads_mi)
 	return root
+
+
+## Night & neon (issue #435): attach one emissive batch — its own
+## mesh so the material can glow after dark, shadows off, registered
+## for the dusk-curve driver (set_night).
+static func _night_attach(root: Node3D, batch: MeshTools, col: Color,
+		energy: float) -> void:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.emission_enabled = true
+	m.emission = col
+	m.emission_energy_multiplier = 0.0
+	m.roughness = 0.4
+	var mesh := batch.build_mesh()
+	if mesh.get_surface_count() == 0:
+		return
+	for surf in mesh.get_surface_count():
+		mesh.surface_set_material(surf, m)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(mi)
+	_night_mats.append(m)
+	_night_energies.append(energy)
 
 
 ## One sagging wire between two points (issue #419): two thin
