@@ -691,18 +691,25 @@ func _rider_gear(holder: Node3D, def: Dictionary) -> void:
 	holder.add_child(gear)
 	# Helmet: a rider dome resting between the shoulder blades — kept
 	# close to the back (issue 152: any further out and it reads as a
-	# floating blob rather than slung gear).
+	# floating blob rather than slung gear). Slice #451 re-seat: the
+	# old seat (y 0.70h, z 0.112h, r 0.085h) put the dome's top at the
+	# shoulder/deltoid line, so the sphere read as clipping through the
+	# shoulder and upper back. Dropped to the mid-back below the arm
+	# root, nudged out so it rests against the back plane instead of
+	# through it.
 	var shell := SphereMesh.new()
-	shell.radius = 0.085 * h
-	shell.height = 0.17 * h
+	shell.radius = 0.078 * h
+	shell.height = 0.156 * h
 	_held_mesh(gear, shell, _solid(def.get("helmet", Color(0.93, 0.91, 0.87))),
-			Transform3D(Basis(), Vector3(0.0, 0.70 * h, 0.112 * h)))
-	# Strap from the helmet down over the shoulder — jacket-colored.
+			Transform3D(Basis(), Vector3(0.0, 0.615 * h, 0.132 * h)))
+	# Strap from the helmet down over the back — jacket-colored. Rides
+	# the re-seated dome (slice #451): shorter, hung from the helmet's
+	# underside so it drapes the mid-back clear of the jacket shoulder.
 	var strap := BoxMesh.new()
-	strap.size = Vector3(0.035 * h, 0.2 * h, 0.03 * h)
+	strap.size = Vector3(0.032 * h, 0.16 * h, 0.026 * h)
 	_held_mesh(gear, strap, _solid(def.get("shirt", Color.WHITE)),
-			Transform3D(Basis(Vector3(0.0, 0.0, 1.0), 0.18),
-					Vector3(0.0, 0.6 * h, 0.135 * h)))
+			Transform3D(Basis(Vector3(0.0, 0.0, 1.0), 0.14),
+					Vector3(0.0, 0.55 * h, 0.128 * h)))
 	# Ponytail (issue 160): a strand-textured mass off the back of the
 	# head, swept down-back, with fanned strand locks and a dark tie
 	# band — hair, not a solid peg.
