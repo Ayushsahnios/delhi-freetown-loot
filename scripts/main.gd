@@ -493,13 +493,20 @@ func _build_environment() -> void:
 	# warm-gray tint and a subtle ground-height bias — distance reads
 	# hazy Delhi noon, not crisp generic. Density and color are
 	# day-driven in _update_day so night keeps its lamp pools.
+	# Haze & draw distance (issue #441): the sky-side fog share rises so
+	# the horizon band hazes with the air, and the aerial-perspective +
+	# sun-scatter knobs go live (day-driven in _update_day) — layered
+	# distance without washing the near frame. Renderers that can't honor
+	# a knob simply skip it; none of them error.
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	env.fog_density = FOG_DAY
 	env.fog_light_color = FOG_COL_DAY
-	env.fog_sky_affect = 0.25
+	env.fog_sky_affect = 0.38
 	env.fog_height = 2.0
 	env.fog_height_density = 0.08
+	env.fog_aerial_perspective = 0.58
+	env.fog_sun_scatter = 0.22
 	# Warm North-India grade: gentle contrast, slightly desaturated
 	# palette, lifted warm shadows via a procedural 1-D grade (no LUT
 	# asset needed). Renderers without color-correction support fall
@@ -2875,6 +2882,16 @@ func _update_day(delta: float) -> void:
 	env.adjustment_contrast = 1.16 + dusk * 0.14
 	env.fog_density = lerpf(FOG_NIGHT, FOG_DAY, daylight) + dusk * 0.0018
 	env.fog_light_color = FOG_COL_NIGHT.lerp(FOG_COL_DAY, daylight).lerp(SUN_DUSK, dusk * 0.38)
+	# Haze & draw distance (issue #441): after dark the haze leans into
+	# the city glow so distant silhouettes fade toward the lit horizon
+	# band, noon layers dust between silhouette planes, and the low sun
+	# picks up a scatter halo through the dusk band. glow_t is shared
+	# with the sky block below.
+	var glow_t := clampf(1.0 - daylight * 1.35, 0.0, 1.0)
+	env.fog_light_color = env.fog_light_color.lerp(CITY_GLOW, glow_t * 0.45)
+	env.fog_aerial_perspective = lerpf(0.22, 0.58, daylight) + dusk * 0.10
+	env.fog_sun_scatter = lerpf(0.04, 0.22, daylight) + dusk * 0.33
+	env.fog_sky_affect = lerpf(0.46, 0.38, daylight)
 	sun.light_color = SUN_NIGHT.lerp(SUN_DAY, daylight).lerp(SUN_DUSK, dusk * 0.75)
 	sun.shadow_enabled = _sun_shadows_wanted and daylight > 0.12
 	# Dusk falls, the city lights up: window panes start glowing as the sun
@@ -2922,9 +2939,16 @@ func _update_day(delta: float) -> void:
 		# Night & neon (issue #435): after dark the horizon keeps a warm
 		# city-glow band — the skyline reads against lit streets, not a
 		# flat black seam.
-		var glow_t := clampf(1.0 - daylight * 1.35, 0.0, 1.0)
-		_sky_mat.sky_horizon_color = sky.lerp(SKY_DUSK, dusk * 0.60)\
+		# Haze & draw distance (issue #441): the horizon band leans into
+		# the live fog color so fogged skyline geometry meets a matching
+		# band instead of a hard sky edge, and the below-horizon half of
+		# the sky rides the day cycle — it was pinned to a static day
+		# color at build, a pale seam under the night horizon.
+		var horizon := sky.lerp(SKY_DUSK, dusk * 0.60)\
 				.lerp(CITY_GLOW, glow_t * 0.75)
+		_sky_mat.sky_horizon_color = horizon.lerp(env.fog_light_color, 0.30)
+		_sky_mat.ground_horizon_color = horizon.lerp(env.fog_light_color, 0.30) * 0.82
+		_sky_mat.ground_bottom_color = sky * 0.30
 	if _cloud_layer != null:
 		_cloud_layer.rotate_y(delta * 0.004)
 		var cover := clampf(_weather.cloud * 0.7 + 0.05, 0.0, 1.0)
