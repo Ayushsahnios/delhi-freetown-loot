@@ -1005,6 +1005,158 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 				fi6 += 1
 				next_f += 11.0
 			acc6 += seg6
+	# --- Street food (issue #449, sprint #430 slice 10): fruit
+	# carts, tandoor points and chai kettle stands — the food layer
+	# of the Delhi element list. Placed on the #447 furniture
+	# legality system (SAT vs every stall counter box + pole
+	# clearance) plus a rect check against placed furniture, so the
+	# food layer never stacks on shelters/bins; the sweep below
+	# re-runs all three checks.
+	var foods: Array = []
+	var fcarts := 0
+	var tandoors := 0
+	var chai_ct := 0
+	var food_skipped := 0
+	var fruit_cols := [Color(0.92, 0.55, 0.10), Color(0.85, 0.75, 0.16),
+			Color(0.62, 0.55, 0.14)]
+	var cart_wood := Color(0.45, 0.32, 0.20)
+	var clay_col := Color(0.55, 0.34, 0.22)
+	var coal_col := Color(0.16, 0.13, 0.11)
+	var kettle_col := Color(0.62, 0.62, 0.60)
+	var froot := SphereMesh.new()
+	froot.radius = 0.16
+	froot.height = 0.32
+	froot.radial_segments = 6
+	froot.rings = 3
+	var tandoor := CylinderMesh.new()
+	tandoor.top_radius = 0.30
+	tandoor.bottom_radius = 0.38
+	tandoor.height = 0.85
+	tandoor.radial_segments = 8
+	var cwheel := CylinderMesh.new()
+	cwheel.top_radius = 0.32
+	cwheel.bottom_radius = 0.32
+	cwheel.height = 0.12
+	cwheel.radial_segments = 8
+	var kettle := SphereMesh.new()
+	kettle.radius = 0.22
+	kettle.height = 0.36
+	kettle.radial_segments = 6
+	kettle.rings = 3
+	var cupm := CylinderMesh.new()
+	cupm.top_radius = 0.05
+	cupm.bottom_radius = 0.035
+	cupm.height = 0.09
+	cupm.radial_segments = 6
+	for w: Dictionary in ways:
+		var cls7 := String(w["cls"])
+		if cls7 != "tertiary" and cls7 != "unclassified":
+			continue
+		var hw7: float = WIDTHS.get(cls7, 3.0) / 2.0
+		var pts7: Array[Vector2] = w["pts"]
+		var acc7 := 0.0
+		var next_fd := 8.0
+		var fi7 := 0
+		for i7 in range(pts7.size() - 1):
+			var p07 := pts7[i7]
+			var p17 := pts7[i7 + 1]
+			var seg7 := p07.distance_to(p17)
+			if seg7 < 0.05:
+				continue
+			var tan7 := (p17 - p07) / seg7
+			while acc7 + seg7 >= next_fd:
+				var t7 := (next_fd - acc7) / seg7
+				var at7 := p07 + (p17 - p07) * t7
+				var f37 := Vector3(tan7.x, 0.0, tan7.y)
+				var t37 := Vector3(tan7.y, 0.0, -tan7.x)
+				var yaw7 := atan2(-tan7.x, tan7.y)
+				var s7: float = 1.0 if (fi7 / 2) % 2 == 0 else -1.0
+				var n7 := Vector2(-tan7.y, tan7.x) * s7
+				var kind7 := fi7 % 9
+				var off7: float = hw7 + 1.35
+				var fp7 := Vector3(c2.x + at7.x + n7.x * off7,
+						0.0, c2.y + at7.y + n7.y * off7)
+				var ht7: float = 0.75
+				var hf7: float = 1.15
+				if kind7 == 3:
+					ht7 = 0.45
+					hf7 = 0.45
+				elif kind7 == 6:
+					ht7 = 0.5
+					hf7 = 0.7
+				var clear7 := _furn_clear(stall_boxes, pole_pts,
+						fp7, t37, f37, ht7, hf7)
+				if clear7:
+					for fb: Dictionary in furn:
+						var relf := Vector3(
+								fb["c"].x - fp7.x, 0.0,
+								fb["c"].z - fp7.z)
+						if absf(relf.dot(t37)) < fb["ht"] + ht7 \
+								and absf(relf.dot(f37)) < fb["hf"] + hf7:
+							clear7 = false
+							break
+				if not clear7:
+					food_skipped += 1
+				elif kind7 == 0 or kind7 == 4:
+					# Fruit cart (rehri): flat bed on two wheels,
+					# three stacked fruit mounds.
+					gm.add_bev_box(Vector3(1.5, 0.14, 2.3),
+							fp7 + Vector3(0.0, 0.78, 0.0),
+							0.04, cart_wood, yaw7)
+					for e7 in [0.82, -0.82]:
+						gm.add_mesh(cwheel, Transform3D(
+								Basis(f37, t37, Vector3.UP),
+								fp7 + t37 * e7
+										+ Vector3(0.0, 0.34, 0.0)),
+								coal_col)
+					for j7 in 3:
+						var mcol: Color = fruit_cols[j7]
+						var mc7 := fp7 + f37 * (j7 - 1) * 0.7 \
+								+ Vector3(0.0, 0.95, 0.0)
+						for row7 in 3:
+							var rn7 := 3 - row7
+							for a7 in rn7:
+								var ax7 := (a7 - (rn7 - 1) / 2.0) * 0.26
+								gm.add_mesh(froot, Transform3D(Basis(),
+										mc7 + t37 * ax7
+												+ f37 * (0.06 * row7)
+												+ Vector3(0.0,
+														0.13 * row7, 0.0)),
+										mcol)
+					foods.append({"c": fp7, "u": t37, "v": f37,
+							"ht": 0.75, "hf": 1.15, "y0": 0.0})
+					fcarts += 1
+				elif kind7 == 3:
+					# Tandoor point: clay oven with a charcoal mouth.
+					gm.add_mesh(tandoor, Transform3D(Basis(),
+							fp7 + Vector3(0.0, 0.43, 0.0)), clay_col)
+					gm.add_mesh(tandoor, Transform3D(Basis().scaled(
+							Vector3(0.42, 0.14, 0.42)),
+							fp7 + Vector3(0.0, 0.92, 0.0)), coal_col)
+					foods.append({"c": fp7, "u": t37, "v": f37,
+							"ht": 0.45, "hf": 0.45, "y0": 0.0})
+					tandoors += 1
+				elif kind7 == 6:
+					# Chai kettle stand: low counter, kettle,
+					# three kullad cups.
+					gm.add_bev_box(Vector3(0.9, 0.75, 1.3),
+							fp7 + Vector3(0.0, 0.37, 0.0),
+							0.04, cart_wood, yaw7)
+					gm.add_mesh(kettle, Transform3D(Basis().scaled(
+							Vector3(1.0, 0.75, 1.0)),
+							fp7 + f37 * 0.35 + Vector3(0.0, 0.95, 0.0)),
+							kettle_col)
+					for c7 in 3:
+						gm.add_mesh(cupm, Transform3D(Basis(),
+								fp7 - f37 * (0.3 + 0.14 * c7)
+										+ Vector3(0.0, 0.83, 0.0)),
+								clay_col)
+					foods.append({"c": fp7, "u": t37, "v": f37,
+							"ht": 0.5, "hf": 0.7, "y0": 0.0})
+					chai_ct += 1
+				fi7 += 1
+				next_fd += 17.0
+			acc7 += seg7
 	root.add_child(gm.build_node())
 	# --- Market clutter placement sweep (issue #439, gate 4): every
 	# ground piece re-checked after building — base y on the street
@@ -1091,6 +1243,50 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 				sweep_notes.append(
 						"furniture@%.1f,%.1f hits pole %.1f,%.1f" % [
 								cf.x, cf.z, pp.x, pp.y])
+	# Street food sweep (issue #449, gate 4): re-verify every food
+	# piece — stall separation on both local axes, pole clearance,
+	# furniture-rect clearance. food_bad must stay 0.
+	var food_bad := 0
+	for fc: Dictionary in foods:
+		var cfs: Vector3 = fc["c"]
+		var ufs: Vector3 = fc["u"]
+		var vfs: Vector3 = fc["v"]
+		var htfs: float = fc["ht"]
+		var hffs: float = fc["hf"]
+		for sb: Dictionary in stall_boxes:
+			var t3d: Vector3 = sb["t3"]
+			var f3d: Vector3 = sb["f3"]
+			var hdd: float = sb["hd"]
+			var reld: Vector3 = cfs - sb["pos"]
+			var etd: float = absf(ufs.dot(t3d)) * htfs \
+					+ absf(vfs.dot(t3d)) * hffs
+			var efd: float = absf(ufs.dot(f3d)) * htfs \
+					+ absf(vfs.dot(f3d)) * hffs
+			if absf(reld.dot(t3d)) < 1.3 + etd \
+					and absf(reld.dot(f3d)) < hdd + efd:
+				food_bad += 1
+				sweep_notes.append(
+						"food@%.1f,%.1f overlaps counter" % [
+								cfs.x, cfs.z])
+		for pp: Vector2 in pole_pts:
+			var relr := Vector3(pp.x - cfs.x, 0.0, pp.y - cfs.z)
+			if absf(relr.dot(ufs)) < htfs + 0.10 \
+					and absf(relr.dot(vfs)) < hffs + 0.10:
+				food_bad += 1
+				sweep_notes.append(
+						"food@%.1f,%.1f hits pole %.1f,%.1f" % [
+								cfs.x, cfs.z, pp.x, pp.y])
+		for fb: Dictionary in furn:
+			var relg := Vector3(fb["c"].x - cfs.x, 0.0,
+					fb["c"].z - cfs.z)
+			if absf(relg.dot(ufs)) < fb["ht"] + htfs \
+					and absf(relg.dot(vfs)) < fb["hf"] + hffs:
+				food_bad += 1
+				sweep_notes.append(
+						"food@%.1f,%.1f overlaps furniture" % [
+								cfs.x, cfs.z])
+	print("[osm-chandni] street food carts=%d tandoors=%d chai=%d skipped=%d sweep_bad=%d (issue #449)" % [
+			fcarts, tandoors, chai_ct, food_skipped, food_bad])
 	print("[osm-chandni] street furniture shelters=%d bins=%d jboxes=%d skipped=%d sweep_bad=%d (issue #447)" % [
 			shelters, bins, jboxes, furn_skipped, furn_bad])
 	print("[osm-chandni] clutter crates=%d sacks=%d skipped=%d sweep_bad=%d (placement sweep, issue #439)" % [
