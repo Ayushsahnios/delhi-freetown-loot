@@ -230,6 +230,28 @@ static func stall_anchors(center: Vector3) -> Array:
 	return out
 
 
+## Market clutter placement (issue #439): would a ground piece with
+## half extents (ht along u, hf along v) at world pos clear every
+## stall counter box? Same-frame SAT on both local axes — used at
+## placement time so colliding pieces are skipped, and re-run by the
+## sweep after building (sweep_bad must stay 0).
+static func _clutter_clear(boxes: Array, pos: Vector3,
+		u: Vector3, v: Vector3, ht: float, hf: float) -> bool:
+	for sb: Dictionary in boxes:
+		var t3b: Vector3 = sb["t3"]
+		var f3b: Vector3 = sb["f3"]
+		var hd: float = sb["hd"]
+		var rel: Vector3 = pos - sb["pos"]
+		var et: float = absf(u.dot(t3b)) * ht \
+				+ absf(v.dot(t3b)) * hf
+		var ef: float = absf(u.dot(f3b)) * ht \
+				+ absf(v.dot(f3b)) * hf
+		if absf(rel.dot(t3b)) < 1.3 + et \
+				and absf(rel.dot(f3b)) < hd + ef:
+				return false
+	return true
+
+
 ## One seat attempt on one side of a gali (issue #418): dropped whole
 ## when the seat lands on any other gali's strip — junction mouths
 ## stay clear so no counter blocks a crossing lane.
@@ -538,6 +560,16 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 	var spice_cols := [Color(0.90, 0.65, 0.10), Color(0.75, 0.20, 0.10),
 			Color(0.35, 0.55, 0.20)]
 	var wheel_col := Color(0.30, 0.18, 0.10)
+	# Market clutter & placement sweep (issue #439, sprint #430
+	# slice 5): ground-level goods at the stall ends + the sweep
+	# records — crate towers on one end, ground spice sacks on the
+	# other, checked after building (see the sweep below the loops).
+	var clutters: Array = []
+	var stall_boxes: Array = []
+	var pole_pts: Array = []
+	var clut_crates := 0
+	var clut_sacks := 0
+	var clut_skipped := 0
 	# Night & neon (issue #435): emissive batches live outside the
 	# merged district mesh — spill/tube/head boxes get their own
 	# per-material meshes so they can glow after dark.
@@ -556,6 +588,15 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 	var sign_hi := 0
 	var sign_en := 0
 	var sign_pa := 0
+	# Stall counter boxes pre-collected from every anchor so clutter
+	# placement can be checked against ALL seats (not just the ones
+	# built so far) before a piece is added to the mesh.
+	for a0: Dictionary in anchors:
+		var fwd0: Vector2 = a0["fwd"]
+		stall_boxes.append({"pos": a0["pos"],
+				"t3": Vector3(fwd0.y, 0.0, -fwd0.x),
+				"f3": Vector3(fwd0.x, 0.0, fwd0.y),
+				"hd": a0["depth"] / 2.0})
 	for a: Dictionary in anchors:
 		var pos: Vector3 = a["pos"]
 		var fwd: Vector2 = a["fwd"]
@@ -680,6 +721,52 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 				gm.add_mesh(wheel,
 						Transform3D(Basis(Vector3.UP, f3, t3),
 								wpos), wheel_col)
+		# Market clutter (issue #439, sprint #430 slice 5): ground
+		# goods at the stall ends — a stacked crate tower on one end,
+		# a ground spice sack on the other, at eye height from the
+		# lane so the rows read as a market street, not bare counters.
+		# Offsets sit past the counter half-width (1.3 m) with margin;
+		# every piece is checked against ALL seat boxes at placement
+		# time (curved rows and junction mouths pinch some gaps) —
+		# colliding pieces are skipped and counted, and the sweep
+		# below re-verifies everything that was built.
+		var e5: float = 1.0 if ai % 2 == 0 else -1.0
+		var cp5 := pos + t3 * (1.85 * e5) \
+				- f3 * (depth / 2.0 - 0.40)
+		var sp5 := pos + t3 * (1.75 * -e5) \
+				- f3 * (depth / 2.0 - 0.34)
+		if _clutter_clear(stall_boxes, cp5, t3, f3, 0.37, 0.28):
+			gm.add_bev_box(Vector3(0.74, 0.34, 0.56),
+					Vector3(cp5.x, 0.17, cp5.z), 0.05,
+					woods[(ai + 1) % 3], yaw)
+			gm.add_bev_box(Vector3(0.58, 0.16, 0.44),
+					Vector3(cp5.x, 0.42, cp5.z), 0.03,
+					produce_cols[(ai + 2) % 4], yaw)
+			gm.add_bev_box(Vector3(0.50, 0.26, 0.40),
+					Vector3(cp5.x, 0.63, cp5.z), 0.04,
+					woods[(ai + 2) % 3], yaw)
+			clutters.append({"c": Vector3(cp5.x, 0.0, cp5.z),
+					"u": t3, "v": f3, "ht": 0.37, "hf": 0.28,
+					"y0": 0.17 - 0.34 / 2.0})
+			clut_crates += 1
+		else:
+			clut_skipped += 1
+		if _clutter_clear(stall_boxes, sp5, t3, f3, 0.35, 0.35):
+			var gsack := SphereMesh.new()
+			gsack.radius = 0.5
+			gsack.height = 1.0
+			gsack.radial_segments = 6
+			gsack.rings = 4
+			gm.add_mesh(gsack, Transform3D(Basis().scaled(
+					Vector3(0.70, 0.50, 0.70)),
+					Vector3(sp5.x, 0.25, sp5.z)),
+					spice_cols[ai % 3])
+			clutters.append({"c": Vector3(sp5.x, 0.0, sp5.z),
+					"u": t3, "v": f3, "ht": 0.35, "hf": 0.35,
+					"y0": 0.25 - 0.5 * 0.50})
+			clut_sacks += 1
+		else:
+			clut_skipped += 1
 	# --- Gali life B (issue #419) slice 2: overhead wire tangles.
 	# Poles stand in the along-street gaps midway between stall seats
 	# (at the counter depth line, so nothing overlaps); on the narrow
@@ -738,6 +825,7 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 										0.0)), wpole_col)
 					var top5 := base5 + Vector3(0.0, POLE_H / 2.0, 0.0)
 					tops.append(top5)
+					pole_pts.append(Vector2(base5.x, base5.z))
 					if s5 > 0.0 and lamp_here:
 						# Night & neon (issue #435): every LAMP_EVERY-th
 						# station carries a lamp pool — warm OmniLight
@@ -777,6 +865,43 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 				next_pole += POLE_STEP
 			acc5 += seg5
 	root.add_child(gm.build_node())
+	# --- Market clutter placement sweep (issue #439, gate 4): every
+	# ground piece re-checked after building — base y on the street
+	# plane (y-band, no float), separation from every stall counter
+	# box on both local axes (no interpenetration, own and
+	# neighbouring seats), and clearance from the wire poles. Any
+	# sweep_bad > 0 is a placement bug to fix, never to hide.
+	var sweep_bad := 0
+	var sweep_notes: Array = []
+	for cb: Dictionary in clutters:
+		var y0: float = cb["y0"]
+		if y0 < -0.02 or y0 > 0.08:
+			sweep_bad += 1
+			continue
+		var cc: Vector3 = cb["c"]
+		var u5: Vector3 = cb["u"]
+		var v5: Vector3 = cb["v"]
+		var ht: float = cb["ht"]
+		var hf: float = cb["hf"]
+		for sb: Dictionary in stall_boxes:
+			var t3b: Vector3 = sb["t3"]
+			var f3b: Vector3 = sb["f3"]
+			var hd: float = sb["hd"]
+			var rel: Vector3 = cc - sb["pos"]
+			var et: float = absf(u5.dot(t3b)) * ht \
+					+ absf(v5.dot(t3b)) * hf
+			var ef: float = absf(u5.dot(f3b)) * ht \
+					+ absf(v5.dot(f3b)) * hf
+			if absf(rel.dot(t3b)) < 1.3 + et \
+					and absf(rel.dot(f3b)) < hd + ef:
+				sweep_bad += 1
+				sweep_notes.append("clutter@%.1f,%.1f overlaps counter" % [cc.x, cc.z])
+		for pp: Vector2 in pole_pts:
+			var relp := Vector3(pp.x - cc.x, 0.0, pp.y - cc.z)
+			if absf(relp.dot(u5)) < ht + 0.10 \
+					and absf(relp.dot(v5)) < hf + 0.10:
+				sweep_bad += 1
+				sweep_notes.append("clutter@%.1f,%.1f hits pole %.1f,%.1f" % [cc.x, cc.z, pp.x, pp.y])
 	# Night & neon (issue #435): attach the emissive batches and print
 	# the night counts with the district read-back line.
 	_night_attach(root, night_spill, NIGHT_SPILL, NIGHT_SPILL_E)
@@ -788,6 +913,10 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 	print("[osm-chandni] stall signage texts=%d hi_en=%d hi=%d en=%d pa=%d (language mix, issue #437)" % [
 			sign_hi_en + sign_hi + sign_en + sign_pa, sign_hi_en,
 			sign_hi, sign_en, sign_pa])
+	print("[osm-chandni] clutter crates=%d sacks=%d skipped=%d sweep_bad=%d (placement sweep, issue #439)" % [
+			clut_crates, clut_sacks, clut_skipped, sweep_bad])
+	for note: String in sweep_notes:
+		print("[osm-chandni] sweep violation: %s" % note)
 
 	var am := ArrayMesh.new()
 	_surface(am, gb, MeshTools.shared_material(EARTH))
