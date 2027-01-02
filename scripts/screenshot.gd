@@ -455,6 +455,20 @@ func _ready() -> void:
 				% [str(jd.get("active", false)), jd.get("name", ""),
 				int(jd.get("gaprun", 0)), int(jd.get("on_jam_road", 0)),
 				int(jd.get("target", 0)), int(jd.get("fleet", 0))])
+	# Sprint #430 slice 15 (gate 4, issue #459): the gali crawl
+	# weaves — mixed-speed overtakes counted, not asserted.
+	var gt: Node = main.get("_gali_ricks")
+	if gt != null and gt.has_method("weave_report"):
+		var wr: Dictionary = gt.weave_report()
+		var lo_s := "n/a"
+		var hi_s := "n/a"
+		if is_finite(float(wr.get("lat_lo", INF))):
+			lo_s = "%.2f" % float(wr.get("lat_lo", 0.0))
+		if is_finite(float(wr.get("lat_hi", -INF))):
+			hi_s = "%.2f" % float(wr.get("lat_hi", 0.0))
+		print("gali-weave: overtakes=%d passing=%d side_by_side=%d lat=[%s,%s]" % [
+				int(wr.get("overtakes", 0)), int(wr.get("passing", 0)),
+				int(wr.get("side_by_side", 0)), lo_s, hi_s])
 	# Crowd diagnostics (issue #427): the bazaar-core repro capture showed
 	# zero pedestrians while every data-side gate counted them — print the
 	# pedestrian manager's own read-backs plus where the visible walkers
