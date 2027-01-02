@@ -252,6 +252,32 @@ static func _clutter_clear(boxes: Array, pos: Vector3,
 	return true
 
 
+## Street furniture clearance (issue #447): the same stall-box
+## SAT shape as _clutter_clear plus a pole-point radius check —
+## a shelter/bin/box is placed only when it clears every counter
+## and every wire pole; the post-build sweep re-runs both checks.
+static func _furn_clear(boxes: Array, poles: Array, pos: Vector3,
+		u: Vector3, v: Vector3, ht: float, hf: float) -> bool:
+	for sb: Dictionary in boxes:
+		var t3b: Vector3 = sb["t3"]
+		var f3b: Vector3 = sb["f3"]
+		var hd: float = sb["hd"]
+		var rel: Vector3 = pos - sb["pos"]
+		var et: float = absf(u.dot(t3b)) * ht \
+				+ absf(v.dot(t3b)) * hf
+		var ef: float = absf(u.dot(f3b)) * ht \
+				+ absf(v.dot(f3b)) * hf
+		if absf(rel.dot(t3b)) < 1.3 + et \
+				and absf(rel.dot(f3b)) < hd + ef:
+				return false
+	for pp: Vector2 in poles:
+		var relp := Vector3(pp.x - pos.x, 0.0, pp.y - pos.z)
+		if absf(relp.dot(u)) < ht + 0.14 \
+				and absf(relp.dot(v)) < hf + 0.14:
+				return false
+	return true
+
+
 ## One seat attempt on one side of a gali (issue #418): dropped whole
 ## when the seat lands on any other gali's strip — junction mouths
 ## stay clear so no counter blocks a crossing lane.
@@ -864,6 +890,121 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 				poles += 2
 				next_pole += POLE_STEP
 			acc5 += seg5
+	# --- Street furniture (issue #447, sprint #430 slice 9): bus
+	# queue shelters, municipal dustbins and electric junction
+	# boxes at the kerb line of the wide galis. A shelter needs a
+	# ~4.4 m clear window along the street, so it lands where the
+	# stall rows pinch open — junction mouths and curve gaps, where
+	# real bus stops sit; bins and boxes fit the between-counter
+	# gaps. Every piece is SAT-checked against ALL stall boxes plus
+	# pole clearance at placement time; colliders are skipped,
+	# counted, and re-verified by the sweep below.
+	var furn: Array = []
+	var shelters := 0
+	var bins := 0
+	var jboxes := 0
+	var furn_skipped := 0
+	var shelter_roof := Color(0.33, 0.36, 0.40)
+	var shelter_frame := Color(0.72, 0.54, 0.24)
+	var shelter_panel := Color(0.86, 0.84, 0.78)
+	var bench_col := Color(0.42, 0.30, 0.18)
+	var bin_col := Color(0.22, 0.30, 0.24)
+	var jbox_col := Color(0.45, 0.47, 0.42)
+	var spost := CylinderMesh.new()
+	spost.top_radius = 0.06
+	spost.bottom_radius = 0.08
+	spost.height = 2.5
+	spost.radial_segments = 6
+	var binm := CylinderMesh.new()
+	binm.top_radius = 0.34
+	binm.bottom_radius = 0.27
+	binm.height = 0.9
+	binm.radial_segments = 8
+	for w: Dictionary in ways:
+		var cls6 := String(w["cls"])
+		if cls6 != "tertiary" and cls6 != "unclassified":
+			continue
+		var hw6: float = WIDTHS.get(cls6, 3.0) / 2.0
+		var pts6: Array[Vector2] = w["pts"]
+		var acc6 := 0.0
+		var next_f := 5.0
+		var fi6 := 0
+		for i6 in range(pts6.size() - 1):
+			var p06 := pts6[i6]
+			var p16 := pts6[i6 + 1]
+			var seg6 := p06.distance_to(p16)
+			if seg6 < 0.05:
+				continue
+			var tan6 := (p16 - p06) / seg6
+			while acc6 + seg6 >= next_f:
+				var t6 := (next_f - acc6) / seg6
+				var at6 := p06 + (p16 - p06) * t6
+				var f36 := Vector3(tan6.x, 0.0, tan6.y)
+				var t36 := Vector3(tan6.y, 0.0, -tan6.x)
+				var yaw6 := atan2(-tan6.x, tan6.y)
+				var s6: float = 1.0 if (fi6 / 2) % 2 == 0 else -1.0
+				var n6 := Vector2(-tan6.y, tan6.x) * s6
+				var kind := fi6 % 7
+				if kind == 0 and cls6 == "tertiary":
+					# Bus queue shelter: roof slab, back panel,
+					# three posts, slab bench — beveled, muted.
+					var c6 := Vector3(c2.x + at6.x + n6.x * (hw6 + 1.6),
+							0.0, c2.y + at6.y + n6.y * (hw6 + 1.6))
+					var n36 := Vector3(n6.x, 0.0, n6.y)
+					if _furn_clear(stall_boxes, pole_pts, c6,
+							t36, f36, 0.85, 2.2):
+						gm.add_bev_box(Vector3(1.7, 0.14, 4.4),
+								c6 + Vector3(0.0, 2.42, 0.0),
+								0.05, shelter_roof, yaw6)
+						gm.add_bev_box(Vector3(0.10, 1.9, 4.0),
+								c6 + n36 * 0.75
+										+ Vector3(0.0, 1.45, 0.0),
+								0.03, shelter_panel, yaw6)
+						for e6 in [-1.95, 0.0, 1.95]:
+							gm.add_mesh(spost, Transform3D(Basis(),
+									c6 + n36 * 0.80 + f36 * e6
+											+ Vector3(0.0, 1.25, 0.0)),
+									shelter_frame)
+						gm.add_bev_box(Vector3(0.42, 0.5, 3.4),
+								c6 + n36 * 0.40
+										+ Vector3(0.0, 0.25, 0.0),
+								0.04, bench_col, yaw6)
+						furn.append({"c": c6, "u": t36, "v": f36,
+								"ht": 0.85, "hf": 2.2, "y0": 0.0})
+						shelters += 1
+					else:
+						furn_skipped += 1
+				elif kind == 1 or kind == 3:
+					# Municipal dustbin at the kerb.
+					var b6 := Vector3(c2.x + at6.x + n6.x * (hw6 + 0.75),
+							0.45, c2.y + at6.y + n6.y * (hw6 + 0.75))
+					if _furn_clear(stall_boxes, pole_pts, b6,
+							t36, f36, 0.36, 0.36):
+						gm.add_mesh(binm, Transform3D(Basis(), b6),
+								bin_col)
+						furn.append({"c": Vector3(b6.x, 0.0, b6.z),
+								"u": t36, "v": f36,
+								"ht": 0.36, "hf": 0.36, "y0": 0.0})
+						bins += 1
+					else:
+						furn_skipped += 1
+				elif kind == 5:
+					# Electric junction box at the kerb.
+					var j6 := Vector3(c2.x + at6.x + n6.x * (hw6 + 0.72),
+							0.43, c2.y + at6.y + n6.y * (hw6 + 0.72))
+					if _furn_clear(stall_boxes, pole_pts, j6,
+							t36, f36, 0.21, 0.28):
+						gm.add_bev_box(Vector3(0.42, 0.85, 0.55), j6,
+								0.04, jbox_col, yaw6)
+						furn.append({"c": Vector3(j6.x, 0.0, j6.z),
+								"u": t36, "v": f36,
+								"ht": 0.21, "hf": 0.28, "y0": 0.0})
+						jboxes += 1
+					else:
+						furn_skipped += 1
+				fi6 += 1
+				next_f += 11.0
+			acc6 += seg6
 	root.add_child(gm.build_node())
 	# --- Market clutter placement sweep (issue #439, gate 4): every
 	# ground piece re-checked after building — base y on the street
@@ -913,6 +1054,45 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 	print("[osm-chandni] stall signage texts=%d hi_en=%d hi=%d en=%d pa=%d (language mix, issue #437)" % [
 			sign_hi_en + sign_hi + sign_en + sign_pa, sign_hi_en,
 			sign_hi, sign_en, sign_pa])
+	# Street furniture sweep (issue #447, gate 4): every placed
+	# piece re-checked — y-band, stall separation on both local
+	# axes, pole clearance. furn_bad must stay 0.
+	var furn_bad := 0
+	for fb: Dictionary in furn:
+		var y0f: float = fb["y0"]
+		if y0f < -0.02 or y0f > 0.08:
+			furn_bad += 1
+			sweep_notes.append("furniture y0=%.2f out of band" % y0f)
+		var cf: Vector3 = fb["c"]
+		var uf: Vector3 = fb["u"]
+		var vf: Vector3 = fb["v"]
+		var htf: float = fb["ht"]
+		var hff: float = fb["hf"]
+		for sb: Dictionary in stall_boxes:
+			var t3c: Vector3 = sb["t3"]
+			var f3c: Vector3 = sb["f3"]
+			var hdc: float = sb["hd"]
+			var relc: Vector3 = cf - sb["pos"]
+			var etc: float = absf(uf.dot(t3c)) * htf \
+					+ absf(vf.dot(t3c)) * hff
+			var efc: float = absf(uf.dot(f3c)) * htf \
+					+ absf(vf.dot(f3c)) * hff
+			if absf(relc.dot(t3c)) < 1.3 + etc \
+					and absf(relc.dot(f3c)) < hdc + efc:
+				furn_bad += 1
+				sweep_notes.append(
+						"furniture@%.1f,%.1f overlaps counter" % [
+								cf.x, cf.z])
+		for pp: Vector2 in pole_pts:
+			var relq := Vector3(pp.x - cf.x, 0.0, pp.y - cf.z)
+			if absf(relq.dot(uf)) < htf + 0.10 \
+					and absf(relq.dot(vf)) < hff + 0.10:
+				furn_bad += 1
+				sweep_notes.append(
+						"furniture@%.1f,%.1f hits pole %.1f,%.1f" % [
+								cf.x, cf.z, pp.x, pp.y])
+	print("[osm-chandni] street furniture shelters=%d bins=%d jboxes=%d skipped=%d sweep_bad=%d (issue #447)" % [
+			shelters, bins, jboxes, furn_skipped, furn_bad])
 	print("[osm-chandni] clutter crates=%d sacks=%d skipped=%d sweep_bad=%d (placement sweep, issue #439)" % [
 			clut_crates, clut_sacks, clut_skipped, sweep_bad])
 	for note: String in sweep_notes:
