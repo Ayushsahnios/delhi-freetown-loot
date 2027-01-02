@@ -108,9 +108,9 @@ const AMB_DAY := Color(0.74, 0.72, 0.66)
 const AMB_NIGHT := Color(0.33, 0.31, 0.30)
 ## Issue #392: the noon haze thickens and darkens — dry-season dust,
 ## not a cheerful golden filter.
-const FOG_DAY := 0.0092
+const FOG_DAY := 0.0052
 const FOG_NIGHT := 0.0014
-const FOG_COL_DAY := Color(0.80, 0.70, 0.52)
+const FOG_COL_DAY := Color(0.76, 0.70, 0.56)
 const FOG_COL_NIGHT := Color(0.12, 0.11, 0.15)
 const ROAD_TINT_DRY := Color(1.0, 1.0, 1.0)
 const ROAD_TINT_WET := Color(0.45, 0.47, 0.58)
@@ -471,17 +471,17 @@ func _build_environment() -> void:
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = AMB_DAY
-	env.ambient_light_energy = 0.58
+	env.ambient_light_energy = 0.32
 	# Filmic tonemap + soft bloom: sunlit facades and the emissive night
 	# windows get gentle halos instead of clipping to white. The web build
 	# runs the compatibility renderer, where glow composites in LDR (no HDR
 	# buffer), so intensity/bloom stay conservative and the threshold high
 	# or the whole frame washes out (issue #76).
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 0.98
+	env.tonemap_exposure = 0.94
 	env.glow_enabled = true
-	env.glow_intensity = 0.35
-	env.glow_bloom = 0.06
+	env.glow_intensity = 0.26
+	env.glow_bloom = 0.045
 	env.glow_hdr_threshold = 1.29
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 	# Dust-haze atmosphere (issue 132): exponential aerial fog with a
@@ -503,7 +503,7 @@ func _build_environment() -> void:
 	# The saturation/contrast are then day-driven in _update_day.
 	env.adjustment_enabled = true
 	env.adjustment_brightness = 1.0
-	env.adjustment_contrast = 1.10
+	env.adjustment_contrast = 1.16
 	env.adjustment_saturation = 0.76
 	## Issue 164: 1-D grade recentered on the art-ref warm look —
 	## shadows lifted toward cool-amber (not blue), highlights pinned
@@ -568,7 +568,7 @@ func _build_clouds() -> void:
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_blend_splits = true
 	sun.directional_shadow_max_distance = 120.0
-	sun.directional_shadow_fade_start = 0.85
+	sun.directional_shadow_fade_start = 0.62
 	sun.shadow_bias = 0.05
 	sun.shadow_normal_bias = 1.5
 	add_child(sun)
@@ -2848,16 +2848,18 @@ func _update_day(delta: float) -> void:
 	# Amber band around the day/night fold drives the dusk mood (issue 164):
 	# sun, haze and sky all lean into it below.
 	var dusk: float = clampf(1.0 - absf(daylight - 0.5) * 2.0, 0.0, 1.0)
-	# PS2-realism (issue #392): the noon sun rides lower and harder than
-	# a physical noon would — long raking shadows all day, ~1.3x the
-	# punch, the SA look instead of the soft overhead cartoon light.
-	sun.light_energy = (0.28 + daylight * 1.02) * (1.0 - _weather.cloud * 0.5)
-	sun.rotation_degrees = Vector3(-16.0 - daylight * 34.0, 40.0, 0.0)
+	# PS2-realism (issue #392), Real India Sprint slice 2 (#433): the noon
+	# sun rides lower and harder than a physical noon would — long raking
+	# shadows all day, ~1.5x the punch with a leaner ambient fill so the
+	# shadow side actually reads, the SA look instead of the soft overhead
+	# cartoon light.
+	sun.light_energy = (0.38 + daylight * 1.24) * (1.0 - _weather.cloud * 0.55)
+	sun.rotation_degrees = Vector3(-14.0 - daylight * 24.0, 40.0, 0.0)
 	# Night falls: ambient dims toward a warm-neutral fill so shadows sit
 	# cool-amber (never blue), and the shadow map sleeps once the sun stops
 	# casting anything worth drawing.
 	var env := world_env.environment
-	env.ambient_light_energy = lerpf(0.18, 0.58, daylight)
+	env.ambient_light_energy = lerpf(0.15, 0.32, daylight)
 	env.ambient_light_color = AMB_NIGHT.lerp(AMB_DAY, daylight)
 	# Dust haze breathes with the day (issue 132): thick warm haze at
 	# noon, near-clear warm-neutral haze at night so the lamp pools keep
@@ -2865,10 +2867,10 @@ func _update_day(delta: float) -> void:
 	# Per-time grade (issue #392): noon sits earthy and desaturated,
 	# dusk punches contrast, night drains toward sodium-lamp gloom.
 	env.adjustment_saturation = lerpf(0.60, 0.76, daylight)
-	env.adjustment_contrast = 1.10 + dusk * 0.08
+	env.adjustment_contrast = 1.16 + dusk * 0.14
 	env.fog_density = lerpf(FOG_NIGHT, FOG_DAY, daylight) + dusk * 0.0018
-	env.fog_light_color = FOG_COL_NIGHT.lerp(FOG_COL_DAY, daylight).lerp(SUN_DUSK, dusk * 0.30)
-	sun.light_color = SUN_NIGHT.lerp(SUN_DAY, daylight).lerp(SUN_DUSK, dusk * 0.6)
+	env.fog_light_color = FOG_COL_NIGHT.lerp(FOG_COL_DAY, daylight).lerp(SUN_DUSK, dusk * 0.38)
+	sun.light_color = SUN_NIGHT.lerp(SUN_DAY, daylight).lerp(SUN_DUSK, dusk * 0.75)
 	sun.shadow_enabled = _sun_shadows_wanted and daylight > 0.12
 	# Dusk falls, the city lights up: window panes start glowing as the sun
 	# drops and reach full warm brightness through the night.
@@ -2908,13 +2910,13 @@ func _update_day(delta: float) -> void:
 	sky = sky.lerp(SKY_DUSK, dusk * 0.55)
 	sky = sky.lerp(STORM_SKY, _weather.cloud * 0.6)
 	if _sky_mat != null:
-		_sky_mat.sky_top_color = sky * 0.85
-		_sky_mat.sky_horizon_color = sky.lerp(SKY_DUSK, dusk * 0.3)
+		_sky_mat.sky_top_color = sky * 0.74
+		_sky_mat.sky_horizon_color = sky.lerp(SKY_DUSK, dusk * 0.60)
 	if _cloud_layer != null:
 		_cloud_layer.rotate_y(delta * 0.004)
-		var cover := clampf(_weather.cloud * 0.7 + 0.12, 0.0, 1.0)
+		var cover := clampf(_weather.cloud * 0.7 + 0.05, 0.0, 1.0)
 		var tint := Color(1.0, 1.0, 1.0).lerp(Color(0.32, 0.33, 0.38), 1.0 - daylight * 0.8)
-		tint.a = 0.28 + cover * 0.62
+		tint.a = 0.20 + cover * 0.50
 		_cloud_mat.albedo_color = tint
 	if _playing:
 		# Sun-aligned clock (issue #185): day_t 0.5 reads 12:00 under the
