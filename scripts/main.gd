@@ -407,6 +407,11 @@ func _ready() -> void:
 	add_child(_audio)
 	_audio.setup()
 	_audio.register_world(_food, _traffic)
+	# Street sound (issue #445): the gali crawl was built with the city
+	# above; it registers here so cycle rickshaws ring their bells
+	# weaving past the shopper.
+	if _gali_ricks != null:
+		_audio.register_gali(_gali_ricks)
 	# Sacred soundscape anchors (issue #267): the mandir voices sit at
 	# the Purani Dilli temple gate — the same corner the shrine and gate
 	# dressing occupy — and the evening call comes from the block's far

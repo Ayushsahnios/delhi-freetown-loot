@@ -91,6 +91,30 @@ func register_player(p: Node3D) -> void:
 	_player = p
 
 
+func near_bells(pos: Vector3, radius: float, max_n: int = 2) -> Array[Dictionary]:
+	## Live cycle-rickshaw positions within radius of pos, nearest first,
+	## as {pos, kind} pairs — the reactive bell bed samples this (issue
+	## #445) so a cycle weaving past the shopper rings its ting-ting.
+	var out: Array[Dictionary] = []
+	var best: Array[float] = []
+	for v in _vehicles:
+		if v.kind != "cycle":
+			continue
+		var p: Vector3 = _lane_at(_lanes[v.lane], v.t)["pos"]
+		var d := pos.distance_to(p)
+		if d > radius:
+			continue
+		var idx := out.size()
+		while idx > 0 and best[idx - 1] > d:
+			idx -= 1
+		out.insert(idx, {"pos": p, "kind": "cycle"})
+		best.insert(idx, d)
+		if out.size() > max_n:
+			out.pop_back()
+			best.pop_back()
+	return out
+
+
 func _physics_process(delta: float) -> void:
 	if _lanes.is_empty():
 		return
