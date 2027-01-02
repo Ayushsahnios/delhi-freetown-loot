@@ -470,7 +470,11 @@ static func traffic_lanes(center: Vector3) -> Array:
 				lane_pts.append(Vector3(wp.x, 0.0, wp.y))
 				cum.append(acc)
 			if lane_pts.size() >= 2 and acc > 25.0:
-				out.append({"pts": lane_pts, "cum": cum, "len": acc})
+				# side/off carry the file's side of the way and its
+				# centerline offset — the weave bounds (issue #459)
+				# derive from them.
+				out.append({"pts": lane_pts, "cum": cum, "len": acc,
+						"side": side, "off": off})
 	return out
 
 

@@ -6,6 +6,10 @@ extends Node3D
 ## a small node separate from the grid/ring traffic: kerbside between
 ## the stall rows and the shopper lanes, follow-gap discipline, a
 ## yield to the player on foot, and a turn-about at the gali mouths.
+## Sprint #430 slice 15 (gate 4, issue #459): the crawl weaves —
+## per-rig mixed cruise speeds, a standing lateral stagger per file,
+## and a slide-past overtake instead of queueing behind a slower
+## leader, counted in the capture read-back.
 const OsmChandni := preload("res://scripts/osm_chandni.gd")
 const MeshTools := preload("res://scripts/meshtools.gd")
 const Vehicles := preload("res://scripts/vehicles.gd")
@@ -20,6 +24,12 @@ const GAP_MIN := 5.0        ## follow gap before braking
 const YIELD_R := 3.4        ## brake radius around the player on foot
 const TURN_S := 1.1         ## turn-about time at a gali mouth
 const Y := 0.07             ## ride height over the gali surface
+const CRUISE_JITTER := 0.35 ## per-rig cruise spread (m/s) — mixed speeds, issue #459
+const LAT_STAGGER := 0.30   ## standing lateral offset from the lane file (m)
+const PASS_SLIDE := 1.25    ## lateral slide depth when overtaking (m)
+const LAT_SPEED := 0.55     ## lateral slide rate (m/s)
+const CENTER_MARGIN := 0.8  ## rig center stays this clear of the way centerline
+const KERB_SLACK := 0.4     ## max stagger past the lane offset toward the kerb
 
 var _lanes: Array = []
 var _vehicles: Array = []
@@ -33,6 +43,16 @@ func setup(center: Vector3) -> void:
 	if _lanes.is_empty():
 		return
 	_rng.randomize()
+	# Weave file bounds per lane (issue #459): lateral play inside the
+	# roadway — a stagger's worth toward the kerb, down to the
+	# centerline margin on the other side (the roomy side).
+	for l in _lanes:
+		var side: float = float(l.get("side", 1.0))
+		var off: float = float(l.get("off", 2.1))
+		var in_max: float = maxf(minf(off - CENTER_MARGIN, 1.4), 0.4)
+		l["lat_lo"] = -in_max if side > 0.0 else -KERB_SLACK
+		l["lat_hi"] = KERB_SLACK if side > 0.0 else in_max
+		l["in_dir"] = -side
 	var counts := {"cycle": 0, "erick": 0}
 	# #419 closeout — seed rigs by arc weight, not per-lane uniform:
 	# the long bazaar streets carry proportionally more of the crawl
@@ -51,14 +71,21 @@ func setup(center: Vector3) -> void:
 				li = l
 				break
 		var lane: Dictionary = _lanes[li]
+		# Mixed speeds (issue #459): per-rig cruise jitter so a faster
+		# rig genuinely closes on a slower one and the weave fires.
+		var cruise_base: float = CYCLE_CRUISE if kind == "cycle" else ERICK_CRUISE
+		var lat0 := clampf(_rng.randf_range(-LAT_STAGGER, LAT_STAGGER),
+				float(lane["lat_lo"]), float(lane["lat_hi"]))
 		_vehicles.append({
 			"kind": kind, "lane": li,
 			"t": _rng.randf() * float(lane["len"]),
 			"dir": 1 if _rng.randf() < 0.5 else -1,
 			"speed": 0.0,
-			"cruise": CYCLE_CRUISE if kind == "cycle" else ERICK_CRUISE,
+			"cruise": cruise_base + _rng.randf_range(-CRUISE_JITTER, CRUISE_JITTER),
 			"turn": 0.0, "yaw0": 0.0, "yaw1": 0.0, "yaw": 0.0,
 			"idx": counts[kind],
+			"lat": lat0, "lat0": lat0, "lat_t": lat0,
+			"passing": false, "ot": 0,
 		})
 		counts[kind] += 1
 	for kind in counts.keys():
@@ -100,7 +127,9 @@ func near_bells(pos: Vector3, radius: float, max_n: int = 2) -> Array[Dictionary
 	for v in _vehicles:
 		if v.kind != "cycle":
 			continue
-		var p: Vector3 = _lane_at(_lanes[v.lane], v.t)["pos"]
+		var atb: Dictionary = _lane_at(_lanes[v.lane], v.t)
+		var rb := Vector3(-float(atb["dir"].z), 0.0, float(atb["dir"].x))
+		var p: Vector3 = atb["pos"] + rb * float(v.lat)
 		var d := pos.distance_to(p)
 		if d > radius:
 			continue
@@ -113,6 +142,36 @@ func near_bells(pos: Vector3, radius: float, max_n: int = 2) -> Array[Dictionary
 			out.pop_back()
 			best.pop_back()
 	return out
+
+
+## Weave read-back (issue #459, gate 4 of the reference board): the
+## crawl's overtakes and side-by-side moments counted, not asserted —
+## the capture diagnostics print this beside the crowd read-back.
+func weave_report() -> Dictionary:
+	var ot := 0
+	var passing := 0
+	var lo := INF
+	var hi := -INF
+	var sb := 0
+	for v in _vehicles:
+		ot += int(v.ot)
+		if v.passing:
+			passing += 1
+		lo = minf(lo, float(v.lat))
+		hi = maxf(hi, float(v.lat))
+	for i in range(_vehicles.size()):
+		for j in range(i + 1, _vehicles.size()):
+			var a = _vehicles[i]
+			var b = _vehicles[j]
+			if a.lane != b.lane:
+				continue
+			var llen: float = float(_lanes[a.lane]["len"])
+			var g: float = absf(fposmod(a.t - b.t, llen))
+			g = minf(g, llen - g)
+			if g < 3.0 and absf(float(a.lat) - float(b.lat)) > 0.35:
+				sb += 1
+	return {"overtakes": ot, "passing": passing, "side_by_side": sb,
+			"lat_lo": lo, "lat_hi": hi}
 
 
 func _physics_process(delta: float) -> void:
@@ -147,17 +206,46 @@ func _physics_process(delta: float) -> void:
 			_place(v, lane)
 			continue
 		var target: float = v.cruise
-		# follow gap: the nearest rig ahead on the same lane
+		# follow gap: the nearest rig ahead on the same lane (issue
+		# #459: track the leader itself — its gap AND its speed, so a
+		# closing faster rig can decide to thread past)
+		var lead_gap := INF
+		var lead_speed := 0.0
 		for o in _vehicles:
 			if o.lane != v.lane:
 				continue
 			var gap: float = fposmod((o.t - v.t) * v.dir, llen)
-			if gap > 0.05 and gap < GAP_MIN:
-				target = minf(target, maxf(0.15, (gap - 3.0) * 0.5))
+			if gap > 0.05 and gap < GAP_MIN and gap < lead_gap:
+				lead_gap = gap
+				lead_speed = o.speed
+		# Weave (issue #459, gate 4): a rig closing on a slower leader
+		# does not queue — it slides laterally, threads past at gali
+		# pace, then settles back into its file.
+		if not v.passing and lead_gap < GAP_MIN \
+				and lead_speed < v.cruise - 0.2:
+			v.passing = true
+			v.ot += 1
+			v.lat_t = clampf(float(v.lat0) + float(lane["in_dir"]) * PASS_SLIDE,
+					float(lane["lat_lo"]), float(lane["lat_hi"]))
+		if v.passing and lead_gap > GAP_MIN + 2.0:
+			v.passing = false
+			v.lat_t = v.lat0
+		if v.passing:
+			target = minf(target, maxf(lead_speed + 0.55, 0.6))
+		elif lead_gap < GAP_MIN:
+			target = minf(target, maxf(0.15, (lead_gap - 3.0) * 0.5))
+		# lateral file position: slide toward the pass target
+		var lat_prev: float = float(v.lat)
+		v.lat = move_toward(float(v.lat), float(v.lat_t),
+				LAT_SPEED * delta)
+		var lat_rate := (float(v.lat) - lat_prev) / maxf(delta, 0.001)
 		# yield to the player on foot in the gali
 		if _player != null:
 			var at := _lane_at(lane, v.t)
-			var ahead: Vector3 = at["pos"] + at["dir"] * float(v.dir) * 2.2
+			var right := Vector3(-float(at["dir"].z), 0.0,
+					float(at["dir"].x))
+			var ahead: Vector3 = at["pos"] + right * float(v.lat) \
+					+ at["dir"] * float(v.dir) * 2.2
 			if ahead.distance_to(_player.global_position) < YIELD_R:
 				target = 0.0
 		v.speed = move_toward(v.speed, target, 1.6 * delta)
@@ -171,8 +259,14 @@ func _physics_process(delta: float) -> void:
 			v.yaw1 = v.yaw0 + PI
 		else:
 			var at2 := _lane_at(lane, v.t)
-			var mv: Vector3 = at2["dir"] * float(v.dir)
-			v.yaw = atan2(-mv.x, -mv.z)
+			var right2 := Vector3(-float(at2["dir"].z), 0.0,
+					float(at2["dir"].x))
+			# heading = travel + lateral slide: a rig mid-pass angles
+			# into the gap it is threading
+			var vel: Vector3 = at2["dir"] * (float(v.dir) * v.speed) \
+					+ right2 * lat_rate
+			if vel.length() > 0.05:
+				v.yaw = atan2(-vel.x, -vel.z)
 		_place(v, lane)
 
 
@@ -210,6 +304,12 @@ func _reseed_near_player(v, near: Dictionary) -> void:
 	v.dir = 1 if _rng.randf() < 0.5 else -1
 	v.speed = 0.0
 	v.turn = 0.0
+	# weave state re-seats on the new file (issue #459)
+	v.passing = false
+	var nl: Dictionary = _lanes[v.lane]
+	v.lat0 = clampf(float(v.lat0), float(nl["lat_lo"]), float(nl["lat_hi"]))
+	v.lat = v.lat0
+	v.lat_t = v.lat0
 	var at: Dictionary = _lane_at(_lanes[v.lane], v.t)
 	var mv: Vector3 = at["dir"] * float(v.dir)
 	v.yaw = atan2(-mv.x, -mv.z)
@@ -259,7 +359,9 @@ func _place(v, lane: Dictionary) -> void:
 	if not _mm.has(v.kind):
 		return
 	var at := _lane_at(lane, v.t)
-	var pos: Vector3 = at["pos"]
+	var d: Vector3 = at["dir"]
+	var right := Vector3(-d.z, 0.0, d.x)
+	var pos: Vector3 = at["pos"] + right * float(v.lat)
 	_mm[v.kind].set_instance_transform(v.idx,
 		Transform3D(Basis(Vector3.UP, v.yaw),
 			Vector3(pos.x, Y, pos.z)))
