@@ -97,7 +97,7 @@ func _build() -> void:
 	_line("Street + building footprint geometry (c)", DIM_INK, 13)
 	_line("OpenStreetMap contributors, ODbL.", DIM_INK, 13)
 	_line("Humans & some props: vetted CC0/OFL packs —", DIM_INK, 13)
-	_line("Quaternius character packs (CC0), Noto Devanagari (OFL).", DIM_INK, 13)
+	_line("Quaternius character packs (CC0), Noto Devanagari + Gurmukhi (OFL).", DIM_INK, 13)
 	_line("Full asset register: LICENSES.md in the repo.", DIM_INK, 13)
 	_line("No commercial assets anywhere in the build.", DIM_INK, 13)
 	_gap()

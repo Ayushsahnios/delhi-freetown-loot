@@ -66,6 +66,31 @@ const LAMP_EVERY := 3
 const LAMP_POOL_E := 2.1
 const LAMP_RANGE := 15.0
 const LAMP_COL := Color(1.0, 0.74, 0.42)
+## Signage language mix (issue #437, sprint #430 slice 4): painted name
+## boards on the stall fronts — bilingual Hindi + English is the street
+## norm, single-language and Gurmukhi (Punjabi) boards the visible
+## minority, per the reference board's gate 4. Counts print in the
+## district read-back. Original generic trade vocabulary only — no
+## real names or marks. Devanagari + Gurmukhi render through the
+## bundled Noto fonts (SIL OFL, assets/fonts); English through the
+## default UI font.
+const HINDI := preload("res://assets/fonts/NotoSansDevanagari-Bold.ttf")
+const GURMUKHI := preload(
+		"res://assets/fonts/NotoSansGurmukhi-Regular.ttf")
+const SIGN_MODES := ["hi_en", "hi_en", "hi", "en", "hi_en", "pa",
+		"hi", "en", "hi_en", "pa", "en", "hi", "hi_en"]
+const SIGN_BGS := [Color(0.10, 0.16, 0.38), Color(0.10, 0.35, 0.18),
+		Color(0.45, 0.12, 0.10), Color(0.93, 0.89, 0.78)]
+const SIGN_INK_DARK := Color(0.12, 0.10, 0.08)
+const SIGN_INK_LIGHT := Color(0.97, 0.96, 0.90)
+const SIGN_WORDS := [
+	[{"hi": "सब्ज़ी", "en": "VEGETABLES", "pa": "ਸਬਜ਼ੀ"},
+			{"hi": "फल", "en": "FRUIT", "pa": "ਫਲ"}],
+	[{"hi": "कपड़ा", "en": "CLOTH", "pa": "ਕੱਪੜੇ"}],
+	[{"hi": "मसाला", "en": "SPICES", "pa": "ਮਸਾਲੇ"}],
+	[{"hi": "चाय", "en": "CHAI", "pa": "ਚਾਹ"},
+			{"hi": "मिठाई", "en": "SWEETS", "pa": "ਮਠਿਆਈ"}],
+]
 
 
 ## Selected + clipped + scaled street set in map coordinates: [{"name",
@@ -527,6 +552,10 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 	var lamp_head := BoxMesh.new()
 	lamp_head.size = Vector3(0.26, 0.10, 0.26)
 	var nightlit := 0
+	var sign_hi_en := 0
+	var sign_hi := 0
+	var sign_en := 0
+	var sign_pa := 0
 	for a: Dictionary in anchors:
 		var pos: Vector3 = a["pos"]
 		var fwd: Vector2 = a["fwd"]
@@ -560,6 +589,35 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 				pos - f3 * (depth / 2.0 - 0.35)
 						+ Vector3(0.0, 2.38, 0.0)), Color.WHITE)
 		nightlit += 1
+		# Signage language mix (issue #437, sprint #430 slice 4):
+		# painted name board flush under the awning, on the street
+		# face — language rolled per anchor index (deterministic mix),
+		# the slice-3 tube just above it lights it after dark.
+		var styp := ai % 4
+		var smode: String = SIGN_MODES[ai % SIGN_MODES.size()]
+		var varnt := (ai / SIGN_MODES.size()) % 2
+		var swords: Dictionary = SIGN_WORDS[styp][
+				varnt % SIGN_WORDS[styp].size()]
+		var sbg: Color = SIGN_BGS[ai % SIGN_BGS.size()]
+		var sink: Color = SIGN_INK_LIGHT if sbg.r < 0.5 \
+				else SIGN_INK_DARK
+		var n3 := -f3
+		var syaw := atan2(n3.x, n3.z)
+		var sbpos := pos - f3 * (depth / 2.0 - 0.12) \
+				+ Vector3(0.0, 2.12, 0.0)
+		gm.add_bev_box(Vector3(2.0, 0.42, 0.05), sbpos, 0.02,
+				sbg, syaw)
+		_stall_text(root, swords, smode, sbpos + n3 * 0.05, syaw,
+				sink)
+		match smode:
+			"hi_en":
+				sign_hi_en += 1
+			"hi":
+				sign_hi += 1
+			"en":
+				sign_en += 1
+			_:
+				sign_pa += 1
 		# Gali life B (issue #419) slice 1: per-stall typologies —
 		# sabzi produce stacks, fabric stalls with stacked cloth
 		# bolts and a front drape, spice stalls with sack mounds,
@@ -727,6 +785,9 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 	print("[osm-chandni] district tris=%d stalls=%d poles=%d wires=%d boards=%d nightlit=%d lamppools=%d lanes=ok" % [gm.tris,
 			anchors.size(), poles, wires, boards, nightlit,
 			_night_lights.size()])
+	print("[osm-chandni] stall signage texts=%d hi_en=%d hi=%d en=%d pa=%d (language mix, issue #437)" % [
+			sign_hi_en + sign_hi + sign_en + sign_pa, sign_hi_en,
+			sign_hi, sign_en, sign_pa])
 
 	var am := ArrayMesh.new()
 	_surface(am, gb, MeshTools.shared_material(EARTH))
@@ -864,6 +925,70 @@ static func _board_pictogram(gm, rng: RandomNumberGenerator,
 		gm.add_mesh(disc, bbase * Transform3D(
 					Basis(Vector3(1, 0, 0), PI / 2.0),
 					Vector3(0.0, 0.0, 0.08)), gold)
+
+
+## Painted stall-board type (issue #437): one or two Label3D lines by
+## language mode — Devanagari through Noto Sans Devanagari, Gurmukhi
+## through Noto Sans Gurmukhi (both SIL OFL, bundled under
+## assets/fonts), English through the default UI font. Painted ink, no
+## emission: the slice-3 tube under the awning edge lights it at night.
+static func _stall_text(root: Node3D, words: Dictionary,
+		mode: String, pos: Vector3, yaw: float, ink: Color) -> void:
+	if mode == "hi_en":
+		var hi := Label3D.new()
+		hi.text = String(words["hi"])
+		hi.font = HINDI
+		hi.font_size = 38
+		hi.modulate = ink
+		hi.pixel_size = 0.005
+		hi.rotation = Vector3(0.0, yaw, 0.0)
+		hi.position = pos + Vector3(0.0, 0.07, 0.0)
+		root.add_child(hi)
+		var en := Label3D.new()
+		en.text = String(words["en"])
+		en.font_size = 20
+		en.modulate = ink
+		en.pixel_size = 0.005
+		en.rotation = Vector3(0.0, yaw, 0.0)
+		en.position = pos + Vector3(0.0, -0.11, 0.0)
+		root.add_child(en)
+	elif mode == "hi":
+		var h2 := Label3D.new()
+		h2.text = String(words["hi"])
+		h2.font = HINDI
+		h2.font_size = 44
+		h2.modulate = ink
+		h2.pixel_size = 0.005
+		h2.rotation = Vector3(0.0, yaw, 0.0)
+		h2.position = pos
+		root.add_child(h2)
+	elif mode == "pa":
+		var pa := Label3D.new()
+		pa.text = String(words["pa"])
+		pa.font = GURMUKHI
+		pa.font_size = 44
+		pa.modulate = ink
+		pa.pixel_size = 0.005
+		pa.rotation = Vector3(0.0, yaw, 0.0)
+		pa.position = pos
+		root.add_child(pa)
+		var pe := Label3D.new()
+		pe.text = String(words["en"])
+		pe.font_size = 20
+		pe.modulate = ink
+		pe.pixel_size = 0.005
+		pe.rotation = Vector3(0.0, yaw, 0.0)
+		pe.position = pos + Vector3(0.0, -0.11, 0.0)
+		root.add_child(pe)
+	else:
+		var e2 := Label3D.new()
+		e2.text = String(words["en"])
+		e2.font_size = 30
+		e2.modulate = ink
+		e2.pixel_size = 0.005
+		e2.rotation = Vector3(0.0, yaw, 0.0)
+		e2.position = pos
+		root.add_child(e2)
 
 
 ## Segment-point distance below `tol` — footprint/street overlap test.

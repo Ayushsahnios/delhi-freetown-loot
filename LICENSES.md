@@ -13,6 +13,7 @@ generated procedurally by this project's own code.
 | Street/shop furniture props (`Table.obj`, `Chair.obj`, `Stool.obj`, `Vase.obj`, `Plant.obj`, `BookCase.obj`, `BookCaseBooks.obj`, `ChairCushioned.obj`) | `assets/props/furniture/` | CC0 1.0 Universal | "Furniture Pack - Oct 2017" by Quaternius (pre-QAL CC0, verified 2026-11-04; see folder `LICENSE.txt`) |
 | Market produce crates + chai props (`crate*.gltf`/`.bin`, `plate_small`/`bowl_small`/`pot_large` + `restaurantbits_texture.png`) | `assets/props/marketgoods/` | CC0 1.0 Universal | "KayKit: Restaurant Bits (1.0)" by Kay Lousberg (verified 2026-11-06; see folder `LICENSE.txt`) |
 | Noto Sans Devanagari Bold (UI font) | `assets/fonts/` | SIL Open Font License 1.1 | Google Fonts |
+| Noto Sans Gurmukhi Regular (signage font) | `assets/fonts/` | SIL Open Font License 1.1 | Google Fonts |
 
 ## Policy
 
