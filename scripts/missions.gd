@@ -981,8 +981,13 @@ func _spawn_giver(def: Dictionary) -> void:
 		# START HERE tag so a fresh player knows exactly where job one is.
 		label = Label3D.new()
 		label.text = "START HERE"
-		label.font_size = 44
-		label.outline_size = 14
+		# Issue #443 (gate 5): 44 pt at fixed_size read oversized from
+		# the spawn-side street view and clipped the top of the frame in
+		# every baseline capture — 26 pt matches the letter beacon's
+		# on-screen scale and the tag rides lower so frames keep it
+		# whole.
+		label.font_size = 26
+		label.outline_size = 9
 		# Issue #398 (audit U7): explicit dark rim — the default
 		# outline_modulate washes toward the text tint at noon and the
 		# tag dissolves into pale sky.
@@ -991,7 +996,7 @@ func _spawn_giver(def: Dictionary) -> void:
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		label.fixed_size = true
 		label.no_depth_test = true
-		label.position = pos + Vector3(0.0, 8.6, 0.0)
+		label.position = pos + Vector3(0.0, 8.1, 0.0)
 		add_child(label)
 	# Issue #393: a person stands at every beacon — a stylized street
 	# figure (capsule + head, outfit keyed to the marker) plus the SA

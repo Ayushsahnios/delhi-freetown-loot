@@ -80,6 +80,8 @@ const FacadesScript := preload("res://scripts/facades.gd")
 const PhotoScript := preload("res://scripts/photo.gd")
 const WildlifeScript := preload("res://scripts/wildlife.gd")
 const OnboardingScript := preload("res://scripts/onboarding.gd")
+const HINDI_FONT := preload("res://assets/fonts/NotoSansDevanagari-Bold.ttf")
+const GURMUKHI_FONT := preload("res://assets/fonts/NotoSansGurmukhi-Regular.ttf")
 
 ## Rideable metro shuttle (issue #98 part 2): boarding state, queued
 ## boarding while the train is en route, and the interior-cam anchors.
@@ -1808,6 +1810,26 @@ func _build_select_ui() -> void:
 	sub.add_theme_font_size_override("font_size", 15)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(sub)
+	# Issue #443 (gate 5): the board spoke only English — the street
+	# outside doesn't. Bilingual taglines through the bundled Noto
+	# fonts (SIL OFL, credits already carry them; the same language-
+	# mix vocabulary the streetside boards set in #437).
+	var hi := Label.new()
+	hi.text = "दिल्ली की गलियाँ — तुम्हारा शहर"
+	hi.add_theme_font_override("font", HINDI_FONT)
+	hi.add_theme_font_size_override("font_size", UiStyle.PT_BODY)
+	hi.modulate = UiStyle.GOLD
+	hi.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UiStyle.outline(hi)
+	box.add_child(hi)
+	var pa := Label.new()
+	pa.text = "ਦਿੱਲੀ ਦੀਆਂ ਗਲੀਆਂ — ਤੁਹਾਡਾ ਸ਼ਹਿਰ"
+	pa.add_theme_font_override("font", GURMUKHI_FONT)
+	pa.add_theme_font_size_override("font_size", UiStyle.PT_SMALL)
+	pa.modulate = UiStyle.MINT
+	pa.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UiStyle.outline(pa)
+	box.add_child(pa)
 	var stamp := Label.new()
 	stamp.text = "v%s · full-fledged build" % Game.VERSION
 	stamp.add_theme_font_size_override("font_size", 12)
