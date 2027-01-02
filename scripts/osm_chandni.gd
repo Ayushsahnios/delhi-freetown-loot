@@ -252,6 +252,46 @@ static func _clutter_clear(boxes: Array, pos: Vector3,
 	return true
 
 
+## Furniture placement fallback (issue #455, sprint #430 slice 13):
+## the fixed kerb offsets starved the furniture layer the same
+## way the food layer was starved in slice 10 (shelters=1,
+## skipped=5 — most shelter candidates died on colliders). One
+## candidate, one ladder: the caller’s base offset on the
+## caller’s side, then step the offset out, try the other kerb,
+## nudge along the block. The legality checks are NEVER loosened
+## — every attempt must clear the stall-box SAT and every wire
+## pole exactly as slice 9 did, and the post-build sweep
+## re-verifies every placed piece. Returns {"p": world position,
+## "n": outward kerb normal, "a": attempt index} of the first
+## clear attempt, or {} when nothing clears (the candidate is
+## then skipped and counted, as before).
+static func _furn_spot(boxes: Array, poles: Array, c2: Vector2,
+		at: Vector2, tan: Vector2, hw: float, base_off: float,
+		s: float, u: Vector3, v: Vector3, ht: float,
+		hf: float) -> Dictionary:
+	var tries: Array = [
+			{"o": 0.0, "s": s, "d": 0.0},
+			{"o": 0.55, "s": s, "d": 0.0},
+			{"o": 0.0, "s": -s, "d": 0.0},
+			{"o": 0.55, "s": -s, "d": 0.0},
+			{"o": 0.0, "s": s, "d": 2.2},
+			{"o": 0.0, "s": s, "d": -2.2},
+			{"o": 0.0, "s": -s, "d": 2.2},
+			{"o": 0.0, "s": -s, "d": -2.2},
+			{"o": 0.9, "s": s, "d": 0.0}]
+	var att := 0
+	for tr: Dictionary in tries:
+		var n := Vector2(-tan.y, tan.x) * float(tr["s"])
+		var off: float = hw + base_off + float(tr["o"])
+		var atb: Vector2 = at + tan * float(tr["d"])
+		var cand := Vector3(c2.x + atb.x + n.x * off, 0.0,
+				c2.y + atb.y + n.y * off)
+		if _furn_clear(boxes, poles, cand, u, v, ht, hf):
+			return {"p": cand, "n": Vector3(n.x, 0.0, n.y),
+					"a": att}
+		att += 1
+	return {}
+
 ## Street furniture clearance (issue #447): the same stall-box
 ## SAT shape as _clutter_clear plus a pole-point radius check —
 ## a shelter/bin/box is placed only when it clears every counter
@@ -904,6 +944,7 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 	var bins := 0
 	var jboxes := 0
 	var furn_skipped := 0
+	var furn_fb := 0
 	var shelter_roof := Color(0.33, 0.36, 0.40)
 	var shelter_frame := Color(0.72, 0.54, 0.24)
 	var shelter_panel := Color(0.86, 0.84, 0.78)
@@ -943,16 +984,22 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 				var t36 := Vector3(tan6.y, 0.0, -tan6.x)
 				var yaw6 := atan2(-tan6.x, tan6.y)
 				var s6: float = 1.0 if (fi6 / 2) % 2 == 0 else -1.0
-				var n6 := Vector2(-tan6.y, tan6.x) * s6
 				var kind := fi6 % 7
 				if kind == 0 and cls6 == "tertiary":
 					# Bus queue shelter: roof slab, back panel,
 					# three posts, slab bench — beveled, muted.
-					var c6 := Vector3(c2.x + at6.x + n6.x * (hw6 + 1.6),
-							0.0, c2.y + at6.y + n6.y * (hw6 + 1.6))
-					var n36 := Vector3(n6.x, 0.0, n6.y)
-					if _furn_clear(stall_boxes, pole_pts, c6,
-							t36, f36, 0.85, 2.2):
+					# Shelter placement fallback (issue #455, slice 13):
+					# the fixed kerb offset starved the shelters
+					# (shelters=1, skipped=5) — _furn_spot walks the
+					# same legal checks at offset-out, other-kerb and
+					# along-block nudged positions; nothing is loosened,
+					# the sweep re-verifies every placed piece.
+					var sp6 := _furn_spot(stall_boxes, pole_pts, c2,
+							at6, tan6, hw6, 1.6, s6, t36, f36,
+							0.85, 2.2)
+					if not sp6.is_empty():
+						var c6: Vector3 = sp6["p"]
+						var n36: Vector3 = sp6["n"]
 						gm.add_bev_box(Vector3(1.7, 0.14, 4.4),
 								c6 + Vector3(0.0, 2.42, 0.0),
 								0.05, shelter_roof, yaw6)
@@ -972,34 +1019,46 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 						furn.append({"c": c6, "u": t36, "v": f36,
 								"ht": 0.85, "hf": 2.2, "y0": 0.0})
 						shelters += 1
+						if int(sp6["a"]) > 0:
+							furn_fb += 1
 					else:
 						furn_skipped += 1
 				elif kind == 1 or kind == 3:
 					# Municipal dustbin at the kerb.
-					var b6 := Vector3(c2.x + at6.x + n6.x * (hw6 + 0.75),
-							0.45, c2.y + at6.y + n6.y * (hw6 + 0.75))
-					if _furn_clear(stall_boxes, pole_pts, b6,
-							t36, f36, 0.36, 0.36):
+					# Placement fallback (issue #455, slice 13): the
+					# shared ladder — offset out, other kerb, nudge.
+					var bp6 := _furn_spot(stall_boxes, pole_pts, c2,
+							at6, tan6, hw6, 0.75, s6, t36, f36,
+							0.36, 0.36)
+					if not bp6.is_empty():
+						var b6: Vector3 = bp6["p"] + Vector3(0.0, 0.45, 0.0)
 						gm.add_mesh(binm, Transform3D(Basis(), b6),
 								bin_col)
 						furn.append({"c": Vector3(b6.x, 0.0, b6.z),
 								"u": t36, "v": f36,
 								"ht": 0.36, "hf": 0.36, "y0": 0.0})
 						bins += 1
+						if int(bp6["a"]) > 0:
+							furn_fb += 1
 					else:
 						furn_skipped += 1
 				elif kind == 5:
 					# Electric junction box at the kerb.
-					var j6 := Vector3(c2.x + at6.x + n6.x * (hw6 + 0.72),
-							0.43, c2.y + at6.y + n6.y * (hw6 + 0.72))
-					if _furn_clear(stall_boxes, pole_pts, j6,
-							t36, f36, 0.21, 0.28):
+					# Placement fallback (issue #455, slice 13): the
+					# shared ladder — offset out, other kerb, nudge.
+					var jp6 := _furn_spot(stall_boxes, pole_pts, c2,
+							at6, tan6, hw6, 0.72, s6, t36, f36,
+							0.21, 0.28)
+					if not jp6.is_empty():
+						var j6: Vector3 = jp6["p"] + Vector3(0.0, 0.43, 0.0)
 						gm.add_bev_box(Vector3(0.42, 0.85, 0.55), j6,
 								0.04, jbox_col, yaw6)
 						furn.append({"c": Vector3(j6.x, 0.0, j6.z),
 								"u": t36, "v": f36,
 								"ht": 0.21, "hf": 0.28, "y0": 0.0})
 						jboxes += 1
+						if int(jp6["a"]) > 0:
+							furn_fb += 1
 					else:
 						furn_skipped += 1
 				fi6 += 1
@@ -1325,8 +1384,8 @@ static func build_chandni(center: Vector3, asphalt_mat: StandardMaterial3D) -> N
 								cfs.x, cfs.z])
 	print("[osm-chandni] street food carts=%d tandoors=%d chai=%d skipped=%d fallback=%d sweep_bad=%d (issues #449, #453)" % [
 			fcarts, tandoors, chai_ct, food_skipped, food_fb, food_bad])
-	print("[osm-chandni] street furniture shelters=%d bins=%d jboxes=%d skipped=%d sweep_bad=%d (issue #447)" % [
-			shelters, bins, jboxes, furn_skipped, furn_bad])
+	print("[osm-chandni] street furniture shelters=%d bins=%d jboxes=%d skipped=%d fallback=%d sweep_bad=%d (issues #447, #455)" % [
+			shelters, bins, jboxes, furn_skipped, furn_fb, furn_bad])
 	print("[osm-chandni] clutter crates=%d sacks=%d skipped=%d sweep_bad=%d (placement sweep, issue #439)" % [
 			clut_crates, clut_sacks, clut_skipped, sweep_bad])
 	for note: String in sweep_notes:
