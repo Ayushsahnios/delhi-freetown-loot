@@ -155,6 +155,7 @@ var _placed := false
 var _zones: Array[Dictionary] = []
 var _chars := Chars.new()
 var _night := 0.0
+var _rerank_t := 0.0
 var _rush := 0.0
 var _base_target := 0
 var _zone_target := 0
@@ -247,6 +248,47 @@ func life_debug() -> Dictionary:
 			"base_total": COUNT, "zone_total": ZONE_EXTRA}
 
 
+func _rerank_by_distance() -> void:
+	## Issue #437 night density: assign rank = distance order to the
+	## player (nearest walker = rank 0) so the night thinning sleeps
+	## the FARTHEST walkers of each squad, not the static tail.
+	if _player == null:
+		return
+	var ppos: Vector3 = _player.global_position
+	var base: Array = []
+	var zone: Array = []
+	for v in _peds:
+		if bool(v.get("zone", false)):
+			zone.append(v)
+		else:
+			base.append(v)
+	_assign_distance_ranks(base, ppos)
+	_assign_distance_ranks(zone, ppos)
+
+
+func _assign_distance_ranks(squad: Array, ppos: Vector3) -> void:
+	if squad.is_empty():
+		return
+	var pairs := []
+	for v in squad:
+		var vn := v["node"] as Node3D
+		var d := 1.0e12 if vn == null \
+				else vn.global_position.distance_squared_to(ppos)
+		pairs.append({"d": d, "v": v})
+	pairs.sort_custom(func(x, y) -> bool: return x["d"] < y["d"])
+	var i := 0
+	for p2 in pairs:
+		p2["v"]["rank"] = i
+		i += 1
+	# Chatting pairs (issue #217): the follower mirrors its leader so
+	# a pair wakes or sleeps as one.
+	for p2 in pairs:
+		var v: Dictionary = p2["v"]
+		if not v["lead"] and v["pair"] >= 0 \
+				and v["pair"] < _peds.size():
+			v["rank"] = _peds[v["pair"]]["rank"]
+
+
 func register_player(p: Node3D) -> void:
 	_player = p
 
@@ -335,6 +377,16 @@ func _physics_process(delta: float) -> void:
 		for v in _peds:
 			if not bool(v.get("zone", false)):
 				_place(v)
+	# Night density (issue #437, sprint #430 slice 4): while the night
+	# target thins the squads, re-rank walkers by distance to the
+	# player every couple of seconds so the AWAKE walkers are the
+	# nearest ones — the static squad order used to sleep the near
+	# tail and strand the visible night crowd 30 m out (the #419
+	# acceptance: density peaks around the shopper).
+	_rerank_t -= delta
+	if _rerank_t <= 0.0:
+		_rerank_t = 2.0
+		_rerank_by_distance()
 	if Input.is_action_just_pressed("horn"):
 		_scatter(_player.global_position)
 	_tick_barks(delta)
