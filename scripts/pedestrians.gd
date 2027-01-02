@@ -66,13 +66,21 @@ const REJOIN_SPEED := 5.5
 const REJOIN_LIMIT := 4.0
 const ZONE_EXTRA := 64
 const ZONE_WAKE := 130.0
-const ZONE_RECYCLE := 75.0   ## #419 closeout: crowd streams with the shopper — walkers past
-## this far from the player re-seed near them (75 m stays beyond most gali
+const ZONE_RECYCLE := 40.0   ## #419 closeout: crowd streams with the shopper — walkers past
+## this far from the player re-seed near them (stays beyond most gali
 ## sightlines, so the pop-out is occluded; 150 left whole squads stranded
-## at spawn-side zones while the bazaar core read empty)
-const ZONE_SPAWN_MIN := 26.0
-const ZONE_BIAS := 42.0
-const LANE_NEAR := 30.0      ## gali lanes this close to the player carry the crowd (#419)
+## at spawn-side zones while the bazaar core read empty). Sprint #430
+## slice 14 (gate 3): 75 -> 40 — the chase cam reads ~10-30 m of street;
+## walkers parked past that made the counters say packed while the
+## capture frame read empty.
+const ZONE_SPAWN_MIN := 12.0
+## Sprint #430 slice 14 (gate 3): 26 -> 12, 42 -> 18, 30 -> 20 — seed
+## the ring where the camera reads, not a block away.
+const ZONE_BIAS := 18.0
+const LANE_NEAR := 20.0      ## gali lanes this close to the player carry the crowd (#419)
+const BLOCK_YIELD := 2.4      ## sprint #430 slice 14: seconds a walker stalled by the
+## player's body radius waits before insisting past — a blocked lane must
+## not freeze the stream
 const PED_HEIGHT := 1.68
 const WALK_CLIP_SPEED := 3.8
 # Street behaviors (issue #207).
@@ -481,6 +489,27 @@ func _walk_tick(v: Dictionary, delta: float) -> void:
 		if v.pcd <= 0.0:
 			_begin_pause(v)
 			return
+	# Sprint #430 slice 14 (gate 3): the tight ring puts walkers at
+	# shoulder distance — a closing walker inside body radius stalls a
+	# beat instead of walking straight through the player, then
+	# insists (BLOCK_YIELD) so a parked player cannot freeze a lane.
+	if _player != null and _flat_dist(v) < 0.9:
+		var blocked: float = float(v.get("blocked", 0.0)) + delta
+		v["blocked"] = blocked
+		if blocked < BLOCK_YIELD:
+			var to_pl: Vector3 = _player.global_position - v.pos
+			to_pl.y = 0.0
+			var heading: Vector3
+			if v.lane >= 0:
+				heading = v.ltan * float(v.dir)
+			elif v.along_z:
+				heading = Vector3(0.0, 0.0, float(v.dir))
+			else:
+				heading = Vector3(float(v.dir), 0.0, 0.0)
+			if heading.dot(to_pl) > 0.0:
+				return
+	else:
+		v["blocked"] = 0.0
 	# Gali life A (issue #418): lane walkers amble their gali edge
 	# lanes — arc-length travel, turn back at the lane ends.
 	if v.lane >= 0:

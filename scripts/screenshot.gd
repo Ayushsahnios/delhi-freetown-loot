@@ -472,10 +472,12 @@ func _ready() -> void:
 				float(ld.get("rush", 0.0))])
 	if peds != null and peds.has_method("walker_list"):
 		var vis := 0
+		var on_frame := 0
 		var nearest := INF
 		var min_y := INF
 		var max_y := -INF
 		var pl2: Node3D = main.get("player")
+		var cam := get_viewport().get_camera_3d()
 		for w: Dictionary in peds.walker_list():
 			if not bool(w.get("visible", false)):
 				continue
@@ -485,6 +487,11 @@ func _ready() -> void:
 				continue
 			min_y = minf(min_y, wp.y)
 			max_y = maxf(max_y, wp.y)
+			# Sprint #430 slice 14 (gate 3): on-screen density, measured —
+			# count the visible walkers the capture camera actually frames.
+			if cam != null and cam.is_position_in_frustum(
+					wp + Vector3(0.0, 0.9, 0.0)):
+				on_frame += 1
 			if pl2 != null:
 				nearest = minf(nearest, Vector2(wp.x - pl2.position.x,
 						wp.z - pl2.position.z).length())
@@ -494,8 +501,8 @@ func _ready() -> void:
 		var band_s := "n/a"
 		if is_finite(min_y):
 			band_s = "%.2f..%.2f" % [min_y, max_y]
-		print("walkers: visible=%d total=%d nearest_to_player=%s y_band=%s" % [
-				vis, peds.walker_list().size(), near_s, band_s])
+		print("walkers: visible=%d total=%d nearest_to_player=%s y_band=%s on_frame=%d" % [
+				vis, peds.walker_list().size(), near_s, band_s, on_frame])
 	get_tree().quit()
 
 

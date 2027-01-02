@@ -1,0 +1,42 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+WARNING: Could not set V-Sync mode, as changing V-Sync mode is not supported by the graphics driver.
+     at: set_use_vsync (platform/linuxbsd/x11/gl_manager_x11.cpp:372)
+OpenGL API 4.6 (Core Profile) Mesa 26.2.4-1ubuntu1~26.04.1 - Compatibility - Using Device: Mesa - llvmpipe (LLVM 22.1.2, 256 bits)
+WARNING: Started the engine as `root`/superuser. This is a security risk, and subsystems like audio may not work correctly.
+Set the environment variable `GODOT_SILENCE_ROOT_WARNING` to 1 to silence this warning.
+     at: setup2 (main/main.cpp:3581)
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ERROR: Condition "status < 0" is true. Returning: ERR_CANT_OPEN
+   at: init_output_device (drivers/alsa/audio_driver_alsa.cpp:97)
+WARNING: All audio drivers failed, falling back to the dummy driver.
+     at: initialize (servers/audio/audio_server.cpp:258)
+
+[osm-chandni] district tris=55920 stalls=39 poles=108 wires=396 boards=2 nightlit=39 lamppools=18 lanes=ok
+[osm-chandni] stall signage texts=39 hi_en=15 hi=9 en=9 pa=6 (language mix, issue #437)
+[osm-chandni] street food carts=6 tandoors=2 chai=1 skipped=1 fallback=9 sweep_bad=0 (issues #449, #453)
+[osm-chandni] street furniture shelters=4 bins=11 jboxes=2 skipped=2 fallback=3 sweep_bad=0 (issues #447, #455)
+[osm-chandni] clutter crates=38 sacks=37 skipped=3 sweep_bad=0 (placement sweep, issue #439)
+[gali-traffic] lanes=8 fleet=16 cycle=3 erick=13
+[dressing3] peepal tris=1728
+[dressing3] banyan tris=1992
+[landmarks] lotus-court tris=3080
+[landmarks] victory-gate tris=784
+[railway] station-yard tris=19800
+[street-audio] cycle_bell=2 ring_r=16m gap=4.5-13s
+screenshot saved: .agent/crowd457/after-day.png
+player at: (-54.0, 0.000113, 60.0)
+weather: Clear intensity=0.000 cloud=0.000 wetness=0.000
+jam: active=false name= gaprun=0 on_jam_road=0 target=19 fleet=19
+crowd: base=26/26 zone=64/64 scale=1.00 night=0.00 rush=0.00
+walkers: visible=90 total=90 nearest_to_player=0.9 m y_band=0.00..0.00 on_frame=16
+WARNING: 1 RID of type "Canvas" was leaked.
+   at: _free_rids (servers/rendering/renderer_canvas_cull.cpp:2733)
+WARNING: 1 ObjectDB instance was leaked at exit (run with `--verbose` for details).
+   at: cleanup (core/object/object.cpp:2536)
