@@ -2013,6 +2013,21 @@ func _portrait_card(def: Dictionary) -> Control:
 	# trio's distinct builds read on the cards immediately.
 	var model := _chars.spawn(path, float(def.get("height", 1.72)))
 	_chars.dress_legend(model, _wardrobe.dress_def(def))
+	# Slice #451: distinct per-legend yaw. The select screen spins every
+	# holder at the same rate from the same frame, so the trio shares one
+	# facing and the two male cards read as one figure squared to the
+	# camera (the #152 gate's worst pair was sardarji/monty at 6.64 —
+	# the closest to identical). One-time holder-local offsets (the
+	# tailoring gear rides the holder, so it turns with the body) hold
+	# the silhouettes apart at every glance: monty angled to the
+	# viewer's left, sardarji to the right, riya near-frontal.
+	match String(def.get("id", "")):
+		"monty":
+			model.rotate_y(-0.49)
+		"sardarji":
+			model.rotate_y(0.49)
+		"riya":
+			model.rotate_y(0.10)
 	vp.add_child(model)
 	# Title cards deliberately do NOT play the retargeted idle clip
 	# (issue #291): AnimationPlayer-driven playback of the retargeted
