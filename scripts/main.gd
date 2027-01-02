@@ -96,6 +96,9 @@ var _cam_look_pt := Vector3(0.0, 2.0, 0.0)
 const SKY_DAY := Color(0.53, 0.81, 0.92)
 const SKY_DUSK := Color(0.88, 0.48, 0.22)
 const SKY_NIGHT := Color(0.04, 0.06, 0.19)
+## Night & neon (issue #435): warm city-glow horizon band after dark —
+## lit-street bounce at the skyline instead of a flat black seam.
+const CITY_GLOW := Color(0.42, 0.24, 0.12)
 const STORM_SKY := Color(0.22, 0.25, 0.30)
 ## Dust-haze atmosphere + warm grade (issue 132), pushed toward the
 ## art-ref warm-noon look (issue 164): golden noon sun, amber dusk
@@ -109,9 +112,11 @@ const AMB_NIGHT := Color(0.33, 0.31, 0.30)
 ## Issue #392: the noon haze thickens and darkens — dry-season dust,
 ## not a cheerful golden filter.
 const FOG_DAY := 0.0052
-const FOG_NIGHT := 0.0014
+## Night & neon (issue #435): slightly denser, warm-leaning night fog
+## so lit surfaces at distance fade into a city glow, not black.
+const FOG_NIGHT := 0.0024
 const FOG_COL_DAY := Color(0.76, 0.70, 0.56)
-const FOG_COL_NIGHT := Color(0.12, 0.11, 0.15)
+const FOG_COL_NIGHT := Color(0.20, 0.14, 0.12)
 const ROAD_TINT_DRY := Color(1.0, 1.0, 1.0)
 const ROAD_TINT_WET := Color(0.45, 0.47, 0.58)
 const PALETTE := [
@@ -2883,6 +2888,9 @@ func _update_day(delta: float) -> void:
 	# Shopfront night dressing (issue #265) rides the same dusk curve.
 	if _night_shops != null:
 		_night_shops.set_night(1.0 - clampf(daylight * 1.4, 0.0, 1.0))
+	# Bazaar night dressing (issue #435): stall spill, tube accents and
+	# pole lamp pools in the OSM district ride the same dusk curve.
+	OsmChandniScript.set_night(1.0 - clampf(daylight * 1.4, 0.0, 1.0))
 	# Diwali dressing (issue #263) rides the same dusk curve; the
 	# fireworks tick on it after dark.
 	if _festival != null:
@@ -2911,7 +2919,12 @@ func _update_day(delta: float) -> void:
 	sky = sky.lerp(STORM_SKY, _weather.cloud * 0.6)
 	if _sky_mat != null:
 		_sky_mat.sky_top_color = sky * 0.74
-		_sky_mat.sky_horizon_color = sky.lerp(SKY_DUSK, dusk * 0.60)
+		# Night & neon (issue #435): after dark the horizon keeps a warm
+		# city-glow band — the skyline reads against lit streets, not a
+		# flat black seam.
+		var glow_t := clampf(1.0 - daylight * 1.35, 0.0, 1.0)
+		_sky_mat.sky_horizon_color = sky.lerp(SKY_DUSK, dusk * 0.60)\
+				.lerp(CITY_GLOW, glow_t * 0.75)
 	if _cloud_layer != null:
 		_cloud_layer.rotate_y(delta * 0.004)
 		var cover := clampf(_weather.cloud * 0.7 + 0.05, 0.0, 1.0)
